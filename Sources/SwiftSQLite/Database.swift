@@ -157,13 +157,16 @@ public class SQLiteReadTx {
 
   /// Every row of one statement that returns rows.
   public func rows(_ sql: SQL) throws(SQLiteError) -> [SQLiteRow] {
-    try open(sql.text).rows(sql.text, sql.binds, readOnly: !writes, atMostOne: false)
+    try open(sql.text).rows(
+      sql.text, sql.binds, pieces: sql.pieces, readOnly: !writes, atMostOne: false)
   }
 
   /// The one row of a statement that returns at most one, or nil; a second row is refused (`severalRows`), never
   /// dropped.
   public func row(_ sql: SQL) throws(SQLiteError) -> SQLiteRow? {
-    try open(sql.text).rows(sql.text, sql.binds, readOnly: !writes, atMostOne: true).first
+    try open(sql.text).rows(
+      sql.text, sql.binds, pieces: sql.pieces, readOnly: !writes, atMostOne: true
+    ).first
   }
 }
 
@@ -176,7 +179,7 @@ public final class SQLiteWriteTx: SQLiteReadTx {
   /// through `row`: `try tx.row("INSERT … RETURNING \"id\"")?["id"]`, nil when the statement inserted none.
   @discardableResult
   public func execute(_ sql: SQL) throws(SQLiteError) -> Int {
-    try open(sql.text).execute(sql.text, sql.binds)
+    try open(sql.text).execute(sql.text, sql.binds, pieces: sql.pieces)
   }
 
   /// Not offered. Without this, swiftc says of a body that calls it only that its result does not fit, at another

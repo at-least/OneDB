@@ -2,8 +2,9 @@
 // another connection reads it while this package holds it open.
 import CSwiftSQLite
 import Foundation
-import SwiftSQLite
 import Testing
+
+@testable import SwiftSQLite
 
 /// Runs `sql` on a connection of the test's own, opened with `flags` and closed after; the first column of its rows.
 func elsewhere(_ path: String, _ flags: Int32, _ sql: String) throws -> [String] {
@@ -39,6 +40,30 @@ func elsewhere(_ path: String, _ flags: Int32, _ sql: String) throws -> [String]
       }
       #expect(failure.code == SQLITE_NOTADB)
       #expect(openPaths().filter { $0.contains(folder.lastPathComponent) } == [])
+    }
+  }
+
+  /// A file another connection holds locked for longer than the wait is refused by its path.
+  @Test func aFileLockedByAnotherConnectionIsRefusedByItsPath() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "test.db").path
+      var handle: OpaquePointer?
+      defer { sqlite3_close_v2(handle) }
+      #expect(
+        sqlite3_open_v2(path, &handle, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) == SQLITE_OK
+      )
+      #expect(
+        sqlite3_exec(handle, "CREATE TABLE \"held\" (\"x\"); BEGIN EXCLUSIVE", nil, nil, nil)
+          == SQLITE_OK)
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, readers: 1, busyTimeout: .milliseconds(20))
+      }
+      guard case .cannotOpen(path, let failure) = refused else {
+        Issue.record("\(String(describing: refused))")
+        return
+      }
+      #expect(failure.code == SQLITE_BUSY)
+      #expect(refused?.description.contains("another connection holds its lock") == true)
     }
   }
 

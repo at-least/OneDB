@@ -41,7 +41,7 @@ private let authorize:
     UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
     UnsafePointer<CChar>?,
     UnsafePointer<CChar>?
-  ) -> Int32 = { box, action, name, argument, _, _ in
+  ) -> Int32 = { box, action, name, argument, schema, _ in
     guard let box else { return SQLITE_OK }
     let authorizer = Unmanaged<Authorizer>.fromOpaque(box).takeUnretainedValue()
     if authorizer.refuseAll { return SQLITE_DENY }
@@ -64,6 +64,11 @@ private let authorize:
     }
     if !setting {
       guard argument != nil, let name else { return SQLITE_OK }
+      // `PRAGMA temp.user_version = 4` would stay on this connection alone
+      if let schema, strcmp(schema, "temp") == 0 {
+        authorizer.deniedSetting = true
+        return SQLITE_DENY
+      }
       let pragma = String(cString: name).lowercased()
       if pragma == "defer_foreign_keys" { authorizer.setDeferral = true }
       if pragmasWithArgument.contains(pragma) { return SQLITE_OK }
@@ -128,10 +133,12 @@ final class Connection: @unchecked Sendable {
       // with the statements it kept: a connection is not released while one of its statements lives
       close()
       // SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's
-      if case .failed(let f) = error {
+      switch error {
+      case .failed(let f), .busy(let f):
         throw .cannotOpen(
           path: path,
           SQLiteFailure(code: f.code, extendedCode: f.extendedCode, message: f.message, sql: ""))
+      default: break
       }
       throw error
     }
@@ -160,7 +167,7 @@ final class Connection: @unchecked Sendable {
   }
 
   /// The prepared statement of a body's `sql`: the one kept, or a new one, kept in place of the one used longest ago.
-  private func statement(for sql: String) throws(SQLiteError) -> OpaquePointer {
+  private func statement(for sql: String, pieces: [String]) throws(SQLiteError) -> OpaquePointer {
     used += 1
     if let found = kept[sql] {
       kept[sql] = (found.statement, used, found.makesSchema)
@@ -168,7 +175,7 @@ final class Connection: @unchecked Sendable {
     }
     authorizer.makesSchema = false
     let made = try prepare(sql)
-    if writesAParameterByHand(sql) {
+    if writesAParameterByHand(pieces) {
       sqlite3_finalize(made)
       throw .handParameter(sql: sql)
     }
@@ -180,21 +187,25 @@ final class Connection: @unchecked Sendable {
     return made
   }
 
-  /// `sql` holds a parameter that stands for an interpolated value without being it, which the statement's
-  /// parameters alone do not show: a value's own name written a second time, or a `?` with a number (`?1`), which
-  /// SQLite gives the value of that number. With each interpolated value written as NULL, a parameter that remains
-  /// was written by hand. Asked once for a text.
-  private func writesAParameterByHand(_ sql: String) -> Bool {
-    let names = sql.matches(of: /:value[0-9]+/).map(\.output)
-    if Set(names).count != names.count { return true }
-    guard sql.utf8.contains(UInt8(ascii: "?")) else { return false }
-    let without = sql.replacing(/:value[0-9]+/, with: "NULL")
+  /// The statement holds a parameter that stands for an interpolated value without being it, which its parameters
+  /// alone do not show: a `?` with a value's number (`?1`), which SQLite gives that value, or a value's own name
+  /// written a second time. Asked once for a text, of the text as it was written between its values: prepared with
+  /// each value under a number above all of theirs, a parameter with one of their numbers or names was written by
+  /// hand. A quoted string or a comment that holds such a name is no parameter, and is left alone.
+  private func writesAParameterByHand(_ pieces: [String]) -> Bool {
+    let values = pieces.count - 1
+    guard values > 0 else { return false }
+    var apart = pieces[0]
+    for (n, piece) in pieces.dropFirst().enumerated() { apart += " ?\(values + n + 1) " + piece }
     var statement: OpaquePointer?
     defer { sqlite3_finalize(statement) }
-    guard sqlite3_prepare_v3(handle, without, -1, 0, &statement, nil) == SQLITE_OK else {
+    guard sqlite3_prepare_v3(handle, apart, -1, 0, &statement, nil) == SQLITE_OK else {
       return false
     }
-    return sqlite3_bind_parameter_count(statement) > 0
+    return (1...values).contains {
+      sqlite3_bind_parameter_name(statement, Int32($0)) != nil
+        || sqlite3_bind_parameter_index(statement, SQL.parameter($0)) != 0
+    }
   }
 
   /// The package's own statement, kept.
@@ -273,9 +284,11 @@ final class Connection: @unchecked Sendable {
 
   /// Runs one statement that returns no rows; the rows it changed itself. SQLite's count stays an earlier
   /// statement's after one that is no INSERT, UPDATE or DELETE: such a one leaves the total as it was, and counts 0.
-  func execute(_ sql: String, _ binds: [(any SQLiteConvertible)?]) throws(SQLiteError) -> Int {
+  func execute(_ sql: String, _ binds: [(any SQLiteConvertible)?], pieces: [String]? = nil)
+    throws(SQLiteError) -> Int
+  {
     let before = sqlite3_total_changes64(handle)
-    let statement = try statement(for: sql)
+    let statement = try statement(for: sql, pieces: pieces ?? [sql])
     defer { rest(statement) }
     guard sqlite3_column_count(statement) == 0 else {
       throw .wrongCall(sql: sql, returnsRows: true)
@@ -297,9 +310,10 @@ final class Connection: @unchecked Sendable {
 
   /// Prepares, binds and runs one statement that returns rows; a second row is refused when `atMostOne`.
   func rows(
-    _ sql: String, _ binds: [(any SQLiteConvertible)?], readOnly: Bool, atMostOne: Bool
+    _ sql: String, _ binds: [(any SQLiteConvertible)?], pieces: [String]? = nil, readOnly: Bool,
+    atMostOne: Bool
   ) throws(SQLiteError) -> [SQLiteRow] {
-    let statement = try statement(for: sql)
+    let statement = try statement(for: sql, pieces: pieces ?? [sql])
     defer { rest(statement) }
     if readOnly && sqlite3_stmt_readonly(statement) == 0 { throw .writeInRead(sql: sql) }
     guard sqlite3_column_count(statement) > 0 else {

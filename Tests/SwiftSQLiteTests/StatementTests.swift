@@ -53,6 +53,10 @@ import Testing
         "INSERT INTO \"t\" (\"x\") VALUES (\(1) + ?1)",
         "INSERT INTO \"t\" (\"x\") VALUES (\(1) + :value1)",
         "INSERT INTO \"t\" (\"x\") VALUES (:value1 + \(1))",
+        // a value close after a keyword, and its number beside it
+        "INSERT INTO \"t\" (\"x\") SELECT NOT\(1) + ?1",
+        "INSERT INTO \"t\" (\"x\") SELECT 1 LIMIT\(1) OFFSET ?1",
+        "INSERT INTO \"t\" (\"x\") VALUES (\(1) + \(2) + ?2)",
       ] {
         await #expect(throws: SQLiteError.handParameter(sql: named.text)) {
           try await db.write { tx in try tx.execute(named) }
@@ -61,14 +65,24 @@ import Testing
       // a ? by hand does not take the place of a value lost inside quotes, though the count is the same
       let term = "a"
       let both: SQL = "SELECT \"x\" FROM \"t\" WHERE 'a' LIKE '%\(term)%' OR \"x\" = ?"
-      await #expect(throws: SQLiteError.handParameter(sql: both.text)) {
+      await #expect(throws: SQLiteError.valueNotAParameter(sql: both.text, value: 1)) {
         _ = try await db.read { tx in try tx.rows(both) }
       }
       let named: SQL = "SELECT \"x\" FROM \"t\" WHERE 'a' LIKE '%\(term)%' OR \"x\" = :x"
-      await #expect(throws: SQLiteError.valueNotAParameter(sql: named.text, value: 1)) {
+      await #expect(throws: SQLiteError.handParameter(sql: named.text)) {
         _ = try await db.read { tx in try tx.rows(named) }
       }
       #expect(try await count(db) == 0)
+      // a value's name inside a quoted string or a comment is text, and a ? there too: neither is a parameter
+      let texts: [String] = try await db.read { tx in
+        let row = try #require(
+          try tx.row(
+            """
+            SELECT ':value1' AS "a", '?1 ?' AS "b", \(term) AS "c" -- :value1 is the term, ?1 too
+            """))
+        return [try row["a"], try row["b"], try row["c"]]
+      }
+      #expect(texts == [":value1", "?1 ?", "a"])
     }
   }
 
@@ -167,6 +181,7 @@ import Testing
   @Test(arguments: [
     "PRAGMA query_only = ON", "PRAGMA foreign_keys = OFF", "PRAGMA journal_mode = DELETE",
     "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA busy_timeout = 0", "PRAGMA wal_checkpoint(TRUNCATE)",
+    "PRAGMA temp.user_version = 4",
     "ATTACH DATABASE 'other.db' AS \"other\"", "CREATE TEMP TABLE \"mine\" (\"x\" INTEGER)",
     "CREATE TEMP VIEW \"mine\" AS SELECT 1 AS \"x\"",
     "CREATE TEMP TRIGGER \"mine\" AFTER INSERT ON \"t\" BEGIN DELETE FROM \"t\"; END",

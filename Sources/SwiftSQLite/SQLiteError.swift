@@ -144,7 +144,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         }.joined(separator: "; ")
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
     case .cannotOpen(let path, let f):
-      "SQLite cannot open \(quoted(path)) (\(f.extendedCode)): \(f.message); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+      "SQLite cannot open \(quoted(path)) (\(f.extendedCode)): \(f.message); "
+        + (f.code == 5
+          ? "another connection holds its lock for longer than the busy timeout"
+          : "its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database")
     case .noFile(let path):
       "\(quoted(path)) names no file: open a file by its path, which every connection of the database shares"
     case .notWAL(let path, let journalMode):

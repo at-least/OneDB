@@ -19,9 +19,11 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     // numbered here, once the whole statement is known: a part brought in by \(sql:) has no numbers of its own
     var text = pieces[0]
     for (n, piece) in pieces.dropFirst().enumerated() {
-      // a digit, a letter, `$` or `::` next would be read as the rest of the name
+      // a digit, a letter (to SQLite every character past ASCII is one), `$` or `::` next would be read as the
+      // rest of the name
       let joins = piece.unicodeScalars.first.map {
-        $0 == "_" || $0 == "$" || $0 == ":" || CharacterSet.alphanumerics.contains($0)
+        $0 == "_" || $0 == "$" || $0 == ":" || !$0.isASCII
+          || CharacterSet.alphanumerics.contains($0)
       }
       text += SQL.parameter(n + 1) + (joins == true ? " " : "") + piece
     }
