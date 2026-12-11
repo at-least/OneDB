@@ -21,8 +21,8 @@ if [ -n "$commit" ]; then
   known=$(printf '%s' "$answer" |
     python3 -I -c 'import json, sys
 answer = json.load(sys.stdin)
-# OSV answers {} for none known; anything else without "vulns" is an error, not "none"
-assert isinstance(answer, dict) and set(answer) <= {"vulns", "next_page_token"}, answer
+# OSV answers {} for none known; anything else (an error, a further page not asked for) is not "none"
+assert isinstance(answer, dict) and set(answer) <= {"vulns"}, answer
 print(" ".join(v["id"] for v in answer.get("vulns", [])))' \
       2>/dev/null) || known="?"
 fi

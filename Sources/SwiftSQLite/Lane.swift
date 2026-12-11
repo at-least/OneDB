@@ -17,7 +17,7 @@ protocol LaneJob: AnyObject, Sendable {
 final class Lane: Sendable {
   private let queue = Mutex<(jobs: [any LaneJob], closed: Bool)>(([], false))
   private let ready = DispatchSemaphore(value: 0)
-  private let threads: Int
+  let threads: Int
 
   init(_ connections: [Connection], name: String) {
     threads = connections.count

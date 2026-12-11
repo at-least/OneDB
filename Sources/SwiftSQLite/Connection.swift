@@ -6,19 +6,30 @@ import CSwiftSQLite
 import Foundation
 
 /// Lets transaction control and connection settings through only while the package itself runs them; a body's
-/// BEGIN, COMMIT, ROLLBACK, SAVEPOINT or RELEASE, its PRAGMA that sets, its ATTACH and DETACH are denied at prepare,
-/// before anything runs (SQLite sets a flag PRAGMA while it parses, so a later refusal would come too late).
+/// BEGIN, COMMIT, ROLLBACK, SAVEPOINT or RELEASE, its PRAGMA that sets, its ATTACH and DETACH, and its temporary
+/// tables, views, indexes and triggers (which stay on the one connection, and stand before the file's own of the same
+/// name) are denied at prepare, before anything runs (SQLite sets a flag PRAGMA while it parses, so a later refusal
+/// would come too late).
 final class Authorizer {
   var allowControl = false
   var deniedControl = false
   var deniedSetting = false
+  /// While what follows a call's first statement is parsed: nothing of it may act, since the call is refused.
+  var refuseAll = false
 }
+
+/// What makes or drops a temporary table, index, trigger or view.
+private let temporarySchemaActions: Set<Int32> = [
+  SQLITE_CREATE_TEMP_INDEX, SQLITE_CREATE_TEMP_TABLE, SQLITE_CREATE_TEMP_TRIGGER,
+  SQLITE_CREATE_TEMP_VIEW, SQLITE_DROP_TEMP_INDEX, SQLITE_DROP_TEMP_TABLE,
+  SQLITE_DROP_TEMP_TRIGGER, SQLITE_DROP_TEMP_VIEW,
+]
 
 /// The PRAGMAs a body may give an argument: the two it sets, and those whose argument names what to read or do.
 private let pragmasWithArgument: Set<String> = [
   "user_version", "defer_foreign_keys", "table_info", "table_xinfo", "table_list", "index_list",
   "index_info", "index_xinfo", "foreign_key_list", "foreign_key_check", "integrity_check",
-  "quick_check", "wal_checkpoint", "optimize", "incremental_vacuum",
+  "quick_check", "optimize", "incremental_vacuum",
 ]
 
 private let authorize:
@@ -27,17 +38,21 @@ private let authorize:
     UnsafePointer<CChar>?,
     UnsafePointer<CChar>?
   ) -> Int32 = { box, action, name, argument, _, _ in
+    guard let box else { return SQLITE_OK }
+    let authorizer = Unmanaged<Authorizer>.fromOpaque(box).takeUnretainedValue()
+    if authorizer.refuseAll { return SQLITE_DENY }
     // every column read comes through here: the few actions in question are told apart first
     let control = action == SQLITE_TRANSACTION || action == SQLITE_SAVEPOINT
-    let attach = action == SQLITE_ATTACH || action == SQLITE_DETACH
-    guard control || attach || action == SQLITE_PRAGMA, let box else { return SQLITE_OK }
-    let authorizer = Unmanaged<Authorizer>.fromOpaque(box).takeUnretainedValue()
-    if authorizer.allowControl { return SQLITE_OK }
+    let setting =
+      action == SQLITE_ATTACH || action == SQLITE_DETACH || temporarySchemaActions.contains(action)
+    guard control || setting || action == SQLITE_PRAGMA, !authorizer.allowControl else {
+      return SQLITE_OK
+    }
     if control {
       authorizer.deniedControl = true
       return SQLITE_DENY
     }
-    if !attach {
+    if !setting {
       guard argument != nil, let name else { return SQLITE_OK }
       if pragmasWithArgument.contains(String(cString: name).lowercased()) { return SQLITE_OK }
     }
@@ -112,12 +127,30 @@ final class Connection: @unchecked Sendable {
       return found.statement
     }
     let made = try prepare(sql)
+    if writesANumberByHand(sql) {
+      sqlite3_finalize(made)
+      throw .handParameter(sql: sql)
+    }
     if kept.count >= Self.keptLimit, let oldest = kept.min(by: { $0.value.used < $1.value.used }) {
       sqlite3_finalize(oldest.value.statement)
       kept[oldest.key] = nil
     }
     kept[sql] = (made, used)
     return made
+  }
+
+  /// `sql` holds a `?` that is a parameter. One with a number (`?1`) stands for the interpolated value SQLite gave
+  /// that number, so the statement's parameters alone do not show it: with each interpolated value written as NULL,
+  /// a parameter that remains was written by hand. Asked once for a text, and only of one that holds a `?` at all.
+  private func writesANumberByHand(_ sql: String) -> Bool {
+    guard sql.utf8.contains(UInt8(ascii: "?")) else { return false }
+    let without = sql.replacing(/:value[0-9]+/, with: "NULL")
+    var statement: OpaquePointer?
+    defer { sqlite3_finalize(statement) }
+    guard sqlite3_prepare_v3(handle, without, -1, 0, &statement, nil) == SQLITE_OK else {
+      return false
+    }
+    return sqlite3_bind_parameter_count(statement) > 0
   }
 
   /// The package's own statement, kept.
@@ -270,7 +303,9 @@ final class Connection: @unchecked Sendable {
       if let tail, tail.pointee != 0 {
         // what follows the first statement: nothing but blanks, semicolons and comments may
         var next: OpaquePointer?
+        authorizer.refuseAll = true
         let tailRC = sqlite3_prepare_v3(handle, tail, -1, 0, &next, nil)
+        authorizer.refuseAll = false
         if tailRC != SQLITE_OK || next != nil {
           sqlite3_finalize(next)
           sqlite3_finalize(statement)
@@ -282,18 +317,29 @@ final class Connection: @unchecked Sendable {
     return try prepared.get()
   }
 
-  /// The statement's parameters are the `values` interpolated, one unnamed `?` each: a named or numbered one was
-  /// written by hand, and could stand for an interpolated value's place.
+  /// The statement's parameters are the `values` interpolated, each under the name `SQL` wrote for it and none
+  /// else. One of them SQLite does not see was written inside quotes or a comment; any other parameter was written by
+  /// hand.
   private func checkParameters(_ statement: OpaquePointer, values: Int, _ sql: String)
     throws(SQLiteError)
   {
     let parameters = Int(sqlite3_bind_parameter_count(statement))
-    guard parameters == values else {
-      throw .bindCount(sql: sql, parameters: parameters, binds: values)
+    var asWritten = parameters == values
+    // SQLite numbers named parameters in the order they first stand, so each is looked at by its own number
+    for n in 0..<(asWritten ? values : 0) {
+      guard let name = sqlite3_bind_parameter_name(statement, Int32(n + 1)),
+        strncmp(name, ":value", 6) == 0, strtol(name + 6, nil, 10) == n + 1
+      else {
+        asWritten = false
+        break
+      }
     }
-    for n in 0..<Int32(parameters) where sqlite3_bind_parameter_name(statement, n + 1) != nil {
-      throw .handParameter(sql: sql)
+    if asWritten { return }
+    for n in 1...max(values, 1)
+    where n <= values && sqlite3_bind_parameter_index(statement, SQL.parameter(n)) == 0 {
+      throw .valueNotAParameter(sql: sql, value: n)
     }
+    throw .handParameter(sql: sql)
   }
 
   private func bind(_ statement: OpaquePointer, _ binds: [(any SQLiteConvertible)?], _ sql: String)
@@ -306,7 +352,10 @@ final class Connection: @unchecked Sendable {
       let rc: Int32
       switch try bind?.sqliteValue ?? .null {
       case .integer(let value): rc = sqlite3_bind_int64(statement, n, value)
-      case .real(let value): rc = sqlite3_bind_double(statement, n, value)
+      case .real(let value):
+        // SQLite would store NULL in a NaN's place
+        guard !value.isNaN else { throw .notANumber }
+        rc = sqlite3_bind_double(statement, n, value)
       case .text(let value):
         var text = value
         rc = text.withUTF8 { utf8 in
@@ -354,7 +403,7 @@ final class Connection: @unchecked Sendable {
       code: extended & 0xff, extendedCode: extended,
       message: String(cString: sqlite3_errmsg(handle)), sql: sql)
     switch rc & 0xff {
-    case SQLITE_BUSY, SQLITE_LOCKED: return .busy(failure)
+    case SQLITE_BUSY: return .busy(failure)
     case SQLITE_CONSTRAINT: return .constraint(failure)
     default: return .failed(failure)
     }

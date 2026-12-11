@@ -35,6 +35,7 @@ public final class SQLiteDatabase: Sendable {
   /// Calls waiting for the writer and for a reader: the tests' way to know a call is queued.
   var queuedWrites: Int { writer.queued }
   var queuedReads: Int { readers.queued }
+  var readerCount: Int { readers.threads }
 
   /// The connections close once the last call has returned.
   deinit {
@@ -106,7 +107,6 @@ public final class SQLiteDatabase: Sendable {
         _ = try connection.pragma("PRAGMA schema_version")
         let value = try body(tx)
         tx.end()
-        guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: "COMMIT") }
         try connection.control("COMMIT")
         return value
       } catch {

@@ -6,37 +6,49 @@ import Foundation
 /// `String` is not accepted where a `SQL` is asked (the literal's own text is a `StaticString`, which no running
 /// program can make), and an interpolated value of a type outside the closed set does not compile.
 public struct SQL: Sendable, ExpressibleByStringInterpolation {
-  /// The statement as SQLite is given it, a `?` where each value was interpolated.
+  /// The statement as SQLite is given it: `:value1`, `:value2`, … where each value was interpolated, in order. Named,
+  /// so that a `?` written by hand takes a place of its own beside them and is seen.
   public let text: String
   let binds: [(any SQLiteConvertible)?]
+  /// The text between the values: one piece more than there are values.
+  let pieces: [String]
+
+  private init(pieces: [String], binds: [(any SQLiteConvertible)?]) {
+    self.pieces = pieces
+    self.binds = binds
+    // numbered here, once the whole statement is known: a part brought in by \(sql:) has no numbers of its own
+    var text = pieces[0]
+    for (n, piece) in pieces.dropFirst().enumerated() { text += SQL.parameter(n + 1) + piece }
+    self.text = text
+  }
+
+  /// The name of the interpolated value numbered `number`, from 1.
+  static func parameter(_ number: Int) -> String { ":value\(number)" }
 
   public init(stringLiteral value: StaticString) {
-    text = value.description
-    binds = []
+    self.init(pieces: [value.description], binds: [])
   }
 
   public init(stringInterpolation: Interpolation) {
-    text = stringInterpolation.text
-    binds = stringInterpolation.binds
+    self.init(pieces: stringInterpolation.pieces, binds: stringInterpolation.binds)
   }
 
   /// SQL the program built as a `String` (a schema's generated CREATE TABLE): run as it is, binding nothing. Whoever
   /// builds the string answers for every character of it; a value from outside the program never goes in.
-  public init(trusted text: String) {
-    self.text = text
-    binds = []
-  }
+  public init(trusted text: String) { self.init(pieces: [text], binds: []) }
 
   public struct Interpolation: StringInterpolationProtocol, Sendable {
-    var text = ""
+    var pieces = [""]
     var binds: [(any SQLiteConvertible)?] = []
 
     public init(literalCapacity: Int, interpolationCount: Int) {
-      text.reserveCapacity(literalCapacity + interpolationCount)
+      pieces.reserveCapacity(interpolationCount + 1)
       binds.reserveCapacity(interpolationCount)
     }
 
-    public mutating func appendLiteral(_ literal: StaticString) { text += literal.description }
+    private mutating func write(_ text: String) { pieces[pieces.count - 1] += text }
+
+    public mutating func appendLiteral(_ literal: StaticString) { write(literal.description) }
 
     /// A value: a parameter bound to it, NULL for nil. One overload for each type of the closed set, so no type of a
     /// caller's own can join it.
@@ -58,8 +70,8 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     public mutating func appendInterpolation(_ value: SQLiteValue?) { bind(value) }
 
     private mutating func bind(_ value: (any SQLiteConvertible)?) {
-      text += "?"
       binds.append(value)
+      pieces.append("")
     }
 
     /// Any other type: refused where it is written, with the fix (the compiler alone says only that it failed to
@@ -76,31 +88,38 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     /// Its values are compared as they are, with no conversion to the column's type as a written list gets: a list
     /// of integers finds nothing in a TEXT column holding their digits.
     public mutating func appendInterpolation(_ values: [Int64]) {
-      text += "SELECT \"value\" FROM json_each(?)"
-      binds.append("[" + values.map { String($0) }.joined(separator: ",") + "]")
+      list("[" + values.map { String($0) }.joined(separator: ",") + "]")
     }
 
     /// A list of strings, for `IN (\(names))`: as the list of integers.
     public mutating func appendInterpolation(_ values: [String]) {
-      text += "SELECT \"value\" FROM json_each(?)"
-      binds.append("[" + values.map(jsonString).joined(separator: ",") + "]")
+      list("[" + values.map(jsonString).joined(separator: ",") + "]")
+    }
+
+    private mutating func list(_ json: String) {
+      write("SELECT \"value\" FROM json_each(")
+      bind(json)
+      write(")")
     }
 
     /// A table's or column's name: written double-quoted, a `"` inside it doubled.
     public mutating func appendInterpolation(identifier: String) {
-      text += "\"" + identifier.replacing("\"", with: "\"\"") + "\""
+      write("\"" + identifier.replacing("\"", with: "\"\"") + "\"")
     }
 
     /// A part of a statement made elsewhere as `SQL` (a condition several statements share): its text here, its
     /// values bound in their place.
     public mutating func appendInterpolation(sql: SQL) {
-      text += sql.text
+      write(sql.pieces[0])
+      pieces += sql.pieces.dropFirst()
       binds += sql.binds
     }
 
     /// An integer where SQLite takes no parameter (`PRAGMA user_version = \(literal: 3)`, a DEFAULT in a CREATE
-    /// TABLE): its digits.
-    public mutating func appendInterpolation(literal: Int64) { text += String(literal) }
+    /// TABLE): its digits, a negative one after a blank so that a minus before it does not begin a comment.
+    public mutating func appendInterpolation(literal: Int64) {
+      write(literal < 0 ? " \(literal)" : "\(literal)")
+    }
   }
 }
 

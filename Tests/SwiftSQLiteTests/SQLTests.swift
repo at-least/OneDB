@@ -9,7 +9,7 @@ import Testing
       let db = try await freshDatabase(folder)
       let hostile = "x'); DELETE FROM \"t\"; --"
       let sql: SQL = "SELECT \(hostile) AS \"said\", \(7) AS \"n\""
-      #expect(sql.text == "SELECT ? AS \"said\", ? AS \"n\"")
+      #expect(sql.text == "SELECT :value1 AS \"said\", :value2 AS \"n\"")
       try await db.write { tx in
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))")
         try tx.execute("CREATE TABLE \"said\" (\"words\" TEXT NOT NULL) STRICT")
@@ -78,6 +78,16 @@ import Testing
     }
   }
 
+  @Test func aNegativeLiteralAfterAMinusBeginsNoComment() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let eight: Int64? = try await db.read { tx in
+        try tx.row("SELECT 5 -\(literal: -3) AS \"x\"")?["x"]
+      }
+      #expect(eight == 8)
+    }
+  }
+
   @Test func aNaNIsRefusedNotStoredAsNULL() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -85,6 +95,17 @@ import Testing
         try await db.write { tx in
           try tx.execute("CREATE TABLE \"reals\" (\"r\" REAL) STRICT")
           try tx.execute("INSERT INTO \"reals\" (\"r\") VALUES (\(Double.nan))")
+        }
+      }
+      // whichever way a Double comes
+      let asValue = SQLiteValue.real(.nan)
+      let optional: Double? = .nan
+      for sql: SQL in [
+        "INSERT INTO \"t\" (\"x\") VALUES (\(asValue))",
+        "INSERT INTO \"t\" (\"x\") VALUES (\(optional))",
+      ] {
+        await #expect(throws: SQLiteError.notANumber) {
+          try await db.write { tx in try tx.execute(sql) }
         }
       }
     }
@@ -118,7 +139,8 @@ import Testing
         "SELECT \"x\" + \(10) AS \"x\" FROM \"t\" WHERE \(sql: between) AND \"x\" <> \(3)"
       #expect(
         sql.text
-          == "SELECT \"x\" + ? AS \"x\" FROM \"t\" WHERE \"x\" > ? AND \"x\" < ? AND \"x\" <> ?")
+          == "SELECT \"x\" + :value1 AS \"x\" FROM \"t\" WHERE \"x\" > :value2 AND \"x\" < :value3 AND \"x\" <> :value4"
+      )
       let xs: [Int64] = try await db.read { tx in try tx.rows(sql).map { try $0["x"] } }
       #expect(xs == [12])
     }

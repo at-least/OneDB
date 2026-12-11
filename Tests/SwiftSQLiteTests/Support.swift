@@ -34,8 +34,8 @@ func count(_ db: SQLiteDatabase) async throws -> Int64 {
   try await db.read { tx in try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"] ?? -1 }
 }
 
-/// The longest a test waits at a latch or for one. Past it the wait gives up and the test goes on to its expectations,
-/// so a deadlock ends as a failed expectation: a thread blocked for good is ended by no time limit, and hangs the run.
+/// The longest a test waits for anything. Past it the wait throws `NeverHappened` and its test fails where it stands:
+/// a thread blocked for good is ended by no time limit, and hangs the run.
 let patience = DispatchTimeInterval.seconds(20)
 
 /// Waits for `semaphore` on the calling thread; false when `patience` ran out first.
@@ -63,6 +63,15 @@ final class Latch: Sendable {
 
 /// What a test waited for did not happen within `patience`.
 struct NeverHappened: Error {}
+
+/// Waits until `happened` answers true, giving the pool's thread away between looks; throws when `patience` ran out.
+func until(_ happened: () -> Bool) async throws {
+  let deadline = DispatchTime.now() + patience
+  while !happened() {
+    if DispatchTime.now() > deadline { throw NeverHappened() }
+    await Task.yield()
+  }
+}
 
 /// Waits for `semaphore` on a dispatch thread; throws when `patience` ran out first.
 func offPool(_ semaphore: DispatchSemaphore) async throws {

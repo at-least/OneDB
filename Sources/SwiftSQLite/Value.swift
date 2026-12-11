@@ -61,13 +61,7 @@ extension Int: SQLiteConvertible {
 }
 
 extension Double: SQLiteConvertible {
-  /// NaN is refused: SQLite would store NULL in its place.
-  var sqliteValue: SQLiteValue {
-    get throws(SQLiteError) {
-      guard !isNaN else { throw .notANumber }
-      return .real(self)
-    }
-  }
+  var sqliteValue: SQLiteValue { .real(self) }
   /// A REAL, or an INTEGER a Double holds exactly (an aggregate of integers comes back INTEGER).
   init?(sqliteValue: SQLiteValue) {
     switch sqliteValue {
@@ -129,7 +123,7 @@ extension Date: SQLiteConvertible {
     guard case .text(let text) = sqliteValue, let date = StoredTime.date(text) else { return nil }
     self = date
   }
-  static var sqliteTypeName: String { "Date (TEXT YYYY-MM-DD HH:MM:SS.SSS)" }
+  static var sqliteTypeName: String { "Date" }
 }
 
 /// GRDB's stored form of a Date, in integer arithmetic (the proleptic Gregorian calendar, which GRDB's agrees with

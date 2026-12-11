@@ -25,7 +25,7 @@ public struct SQLiteForeignKeyViolation: Hashable, Sendable {
 
 /// Everything this package throws. A body's own errors pass through `read` and `write` as they are.
 public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, LocalizedError {
-  /// SQLITE_BUSY or SQLITE_LOCKED: another connection held the lock past the busy timeout.
+  /// SQLITE_BUSY: another connection held the lock past the busy timeout.
   case busy(SQLiteFailure)
   /// SQLITE_CONSTRAINT and its extended codes: a NOT NULL, CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY or trigger refusal.
   case constraint(SQLiteFailure)
@@ -43,11 +43,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case nulInSQL(sql: String)
   /// A Double that is NaN was interpolated: SQLite would store NULL.
   case notANumber
-  /// A numbered or named parameter (`?1`, `:name`) was written by hand: it could take an interpolated value's place.
+  /// A parameter was written by hand (`?`, `?1`, `:name`): each value is written where it goes as `\(value)`.
   case handParameter(sql: String)
-  /// The statement's parameters are not its interpolated values, one each: a `?` written by hand, or a value
-  /// interpolated inside a quoted string, where it is text and no parameter.
-  case bindCount(sql: String, parameters: Int, binds: Int)
+  /// The interpolated value numbered `value` (from 1) is no parameter where it stands: inside a quoted string or a
+  /// comment it is text.
+  case valueNotAParameter(sql: String, value: Int)
   /// `execute` or `insert` was given a statement that returns rows, or `rows` or `row` one that returns none.
   case wrongCall(sql: String, returnsRows: Bool)
   /// A read's statement would write.
@@ -86,9 +86,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "SQLite refused by a constraint (\(f.extendedCode)): \(f.message), for \(quoted(f.sql))"
     case .failed(let f):
       "SQLite failed (\(f.extendedCode)): \(f.message), for \(quoted(f.sql))"
-        + (f.message.hasPrefix("near \"?\"")
-          ? "; a value cannot stand where SQLite takes no parameter: write a table's or column's name as \\(identifier:), an integer as \\(literal:)"
+        + (f.message.hasPrefix("near \":value")
+          ? "; if a value stands there where SQLite takes no parameter, write a table's or column's name as \\(identifier:), an integer as \\(literal:)"
           : "")
+        + (f.code == 6
+          ? "; this statement cannot run inside a transaction, which every body is" : "")
     case .noStatement(let sql):
       "no statement in \(quoted(sql)): give the call one SQL statement"
     case .severalStatements(let sql):
@@ -96,21 +98,19 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .transactionControl(let sql):
       "a body may not begin, commit, roll back or make a savepoint: \(quoted(sql)); write's transaction ends with the body, and a throw rolls it back"
     case .connectionSetting(let sql):
-      "a body may not change its connection: \(quoted(sql)); the package sets the journal mode, foreign keys, query_only and the busy timeout, and a body sets only PRAGMA user_version and PRAGMA defer_foreign_keys"
+      "a body may not change its connection: \(quoted(sql)); the package sets the journal mode, foreign keys, query_only and the busy timeout, and a body sets only PRAGMA user_version and PRAGMA defer_foreign_keys; ATTACH and temporary tables, views, indexes and triggers are not offered: keep the data in the file's own tables"
     case .nulInSQL(let sql):
       "the SQL holds a NUL character, where SQLite would stop reading: \(quoted(sql)); bind such a value by interpolating it"
     case .notANumber:
       "a Double that is NaN was interpolated, which SQLite stores as NULL: bind nil, or a number"
     case .handParameter(let sql):
-      "\(quoted(sql)) has a numbered or named parameter written by hand: write each value where it goes as \\(value), never ?1 or :name"
-    case .bindCount(let sql, let parameters, let binds):
-      parameters < binds
-        ? "\(quoted(sql)) has \(parameters) parameters and \(binds) interpolated values: a value written inside quotes is text, not a parameter; join it in SQL, as in LIKE '%' || \\(value) || '%'"
-        : "\(quoted(sql)) has a parameter written by hand (\(parameters) parameters, \(binds) interpolated values): write each value where it goes as \\(value), never a ? by hand"
+      "\(quoted(sql)) has a parameter written by hand: write each value where it goes as \\(value), never ?, ?1 or :name"
+    case .valueNotAParameter(let sql, let value):
+      "the interpolated value :value\(value) of \(quoted(sql)) stands inside quotes or a comment, where it is text and no parameter: join it in SQL, as in LIKE '%' || \\(value) || '%'"
     case .wrongCall(let sql, let returnsRows):
       returnsRows
         ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row, not execute or insert"
-        : "\(quoted(sql)) returns no rows: run it with tx.execute or tx.insert, not rows or row"
+        : "\(quoted(sql)) returns no rows: run it with tx.execute or tx.insert inside db.write, not rows or row"
     case .writeInRead(let sql): "\(quoted(sql)) writes: run it inside db.write, not db.read"
     case .nothingInserted(let sql):
       "\(quoted(sql)) inserted no row, so tx.insert has no rowid to return: run a statement that may insert nothing (INSERT OR IGNORE, an upsert, an INSERT … SELECT, an UPDATE) with tx.execute, and read an id with RETURNING through tx.row"
@@ -123,13 +123,15 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .mismatch(let column, let sql, let wanted, let found):
       found == .null
         ? "column \(quoted(column)) of \(quoted(sql)) is NULL: read it as \(wanted)?"
-        : "column \(quoted(column)) of \(quoted(sql)) holds \(found.shown), which does not read as \(wanted): read it as the type it holds, or convert it in the SQL"
+        : "column \(quoted(column)) of \(quoted(sql)) holds \(found.shown), which does not read as \(wanted)\(wanted.hasPrefix("Date") ? " (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC)" : ""): read it as the type it holds, or convert it in the SQL"
     case .dateOutOfRange(let date):
       "the Date \(date.timeIntervalSinceReferenceDate) s since 2001 is outside years 1601 to 9999, the stored form's range"
     case .transactionEnded:
       "this transaction value was used after its body returned: use it only inside the body it was given to"
     case .rolledBack(let sql):
-      "SQLite rolled this transaction back after an earlier error, so \(quoted(sql)) was not run: let the error end the body"
+      sql == "COMMIT"
+        ? "SQLite rolled this transaction back after an error the body caught, so nothing was committed: let the error end the body"
+        : "SQLite rolled this transaction back after an earlier error, so \(quoted(sql)) was not run: let the error end the body"
     case .foreignKeyViolations(let violations):
       "the body left rows referring to rows that are not there, so nothing was committed: "
         + violations.map {

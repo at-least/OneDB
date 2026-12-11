@@ -43,13 +43,28 @@ import Testing
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let two: SQL = "INSERT INTO \"t\" (\"x\") VALUES (? + \(1))"
-      await #expect(throws: SQLiteError.bindCount(sql: two.text, parameters: 2, binds: 1)) {
+      await #expect(throws: SQLiteError.handParameter(sql: two.text)) {
         try await db.write { tx in try tx.execute(two) }
       }
-      // a numbered one takes an interpolated value's place, and the count alone would pass it
-      let numbered: SQL = "INSERT INTO \"t\" (\"x\") VALUES (\(1) + ?1)"
-      await #expect(throws: SQLiteError.handParameter(sql: numbered.text)) {
-        try await db.write { tx in try tx.execute(numbered) }
+      for named: SQL in [
+        "INSERT INTO \"t\" (\"x\") VALUES (\(1) + ?7)",
+        "INSERT INTO \"t\" (\"x\") VALUES (\(1) + :x)",
+        "INSERT INTO \"t\" (\"x\") VALUES (?)", "INSERT INTO \"t\" (\"x\") VALUES (\(1) + ?)",
+        "INSERT INTO \"t\" (\"x\") VALUES (\(1) + ?1)",
+      ] {
+        await #expect(throws: SQLiteError.handParameter(sql: named.text)) {
+          try await db.write { tx in try tx.execute(named) }
+        }
+      }
+      // a ? by hand does not take the place of a value lost inside quotes, though the count is the same
+      let term = "a"
+      let both: SQL = "SELECT \"x\" FROM \"t\" WHERE 'a' LIKE '%\(term)%' OR \"x\" = ?"
+      await #expect(throws: SQLiteError.handParameter(sql: both.text)) {
+        _ = try await db.read { tx in try tx.rows(both) }
+      }
+      let named: SQL = "SELECT \"x\" FROM \"t\" WHERE 'a' LIKE '%\(term)%' OR \"x\" = :x"
+      await #expect(throws: SQLiteError.valueNotAParameter(sql: named.text, value: 1)) {
+        _ = try await db.read { tx in try tx.rows(named) }
       }
       #expect(try await count(db) == 0)
     }
@@ -64,7 +79,7 @@ import Testing
       let inQuotes = await #expect(throws: SQLiteError.self) {
         _ = try await db.read { tx in try tx.rows(quoted) }
       }
-      #expect(inQuotes == .bindCount(sql: quoted.text, parameters: 0, binds: 1))
+      #expect(inQuotes == .valueNotAParameter(sql: quoted.text, value: 1))
       #expect(inQuotes?.description.contains("LIKE '%' || \\(value) || '%'") == true)
       let asName = await #expect(throws: SQLiteError.self) {
         _ = try await db.read { tx in try tx.rows("SELECT \"x\" FROM \(table)") }
@@ -76,8 +91,10 @@ import Testing
 
   @Test(arguments: [
     "PRAGMA query_only = ON", "PRAGMA foreign_keys = OFF", "PRAGMA journal_mode = DELETE",
-    "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA busy_timeout = 0",
-    "ATTACH DATABASE 'other.db' AS \"other\"",
+    "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA busy_timeout = 0", "PRAGMA wal_checkpoint(TRUNCATE)",
+    "ATTACH DATABASE 'other.db' AS \"other\"", "CREATE TEMP TABLE \"mine\" (\"x\" INTEGER)",
+    "CREATE TEMP VIEW \"mine\" AS SELECT 1 AS \"x\"",
+    "CREATE TEMP TRIGGER \"mine\" AFTER INSERT ON \"t\" BEGIN DELETE FROM \"t\"; END",
     "DETACH DATABASE \"main\"",
   ])
   func aBodyCannotChangeItsConnection(_ setting: String) async throws {
@@ -110,10 +127,47 @@ import Testing
       }
       #expect(try await db.write { tx in try settings(tx) } == writerBefore)
       #expect(try await db.read { tx in try settings(tx) } == readerBefore)
-      // what a body reads or does with an argument stays
-      let columns = try await db.read { tx in try tx.rows("PRAGMA table_info(\"t\")").count }
-      #expect(columns == 1)
-      try await db.write { tx in try tx.execute("PRAGMA defer_foreign_keys = ON") }
+      // nothing of a refused call's second statement acted, not even what a body may set
+      let deferred: Int64? = try await db.write { tx in
+        _ = try? tx.rows("SELECT 1 AS \"x\"; PRAGMA defer_foreign_keys = ON")
+        return try tx.row("PRAGMA defer_foreign_keys")?["defer_foreign_keys"]
+      }
+      #expect(deferred == 0)
+    }
+  }
+
+  /// What a body reads or does through a PRAGMA with an argument, each spelled as SQLite takes it.
+  @Test(arguments: [
+    "PRAGMA user_version = 3", "PRAGMA defer_foreign_keys = ON", "PRAGMA table_info(\"t\")",
+    "PRAGMA table_xinfo(\"t\")", "PRAGMA table_list(\"t\")", "PRAGMA index_list(\"t\")",
+    "PRAGMA index_info(\"i\")", "PRAGMA index_xinfo(\"i\")", "PRAGMA foreign_key_list(\"t\")",
+    "PRAGMA foreign_key_check(\"t\")", "PRAGMA integrity_check(1)", "PRAGMA quick_check(1)",
+    "PRAGMA optimize(2)", "PRAGMA incremental_vacuum(1)", "PRAGMA TABLE_INFO(\"t\")",
+  ])
+  func aPragmaThatChangesNoConnectionIsAllowed(_ pragma: String) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE INDEX \"i\" ON \"t\" (\"x\")")
+        do throws(SQLiteError) {
+          _ = try tx.rows(SQL(trusted: pragma))
+        } catch .wrongCall {
+          try tx.execute(SQL(trusted: pragma))
+        }
+      }
+    }
+  }
+
+  @Test func aStatementThatCannotRunInATransactionSaysSo() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let refused = await #expect(throws: SQLiteError.self) {
+        _ = try await db.write { tx in try tx.rows("PRAGMA wal_checkpoint") }
+      }
+      #expect(
+        refused?.description.contains("cannot run inside a transaction, which every body is")
+          == true,
+        "\(String(describing: refused))")
     }
   }
 
@@ -458,8 +512,8 @@ import Testing
       let holders = (0..<4).map { _ in Task { try await db.read { _ in try latch.hold() } } }
       for _ in 0..<4 { try await latch.waitEntered() }
       let fifth = Task { try await db.read { _ in } }
-      while db.queuedReads == 0, !Task.isCancelled { await Task.yield() }
-      #expect(db.queuedReads == 1)
+      try await until { db.queuedReads > 0 }
+      #expect(db.readerCount == 4)
       for _ in 0..<4 { latch.release() }
       for holder in holders { try await holder.value }
       try await fifth.value

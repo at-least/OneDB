@@ -11,6 +11,7 @@
   (SQL.swift has one).
 - A test's wait is bounded (Support.swift's `patience`) and throws when it runs out: a thread blocked for good is
   ended by no time limit, and hangs the run.
+
 ## On macOS
 
 The mini's checkout is /Volumes/projects/swift-sqlite-package (its ~/projects/swift-sqlite is another project, an

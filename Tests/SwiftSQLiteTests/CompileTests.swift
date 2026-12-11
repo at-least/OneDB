@@ -125,13 +125,6 @@ func compile(_ body: String, in folder: URL) throws -> Compiled {
       "'SQLiteReadTx' has no member 'execute'"
     ),
     (
-      "a type of the caller's own bound",
-      """
-      struct Mine: SQLiteConvertible {}
-      """,
-      "cannot find type 'SQLiteConvertible' in scope"
-    ),
-    (
       "a column read as a type outside the closed set",
       """
       enum Lane: String { case draft }

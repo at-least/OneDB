@@ -33,7 +33,7 @@ import Testing
         events.add("B committed")
       }
       // B waits behind A before A is let go: an order, not a race
-      while db.queuedWrites == 0, !Task.isCancelled { await Task.yield() }
+      try await until { db.queuedWrites > 0 }
       latch.release()
       await #expect(throws: CancellationError.self) { try await a.value }
       try await b.value
@@ -129,7 +129,7 @@ import Testing
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
         }
       }
-      while db.queuedWrites == 0, !Task.isCancelled { await Task.yield() }
+      try await until { db.queuedWrites > 0 }
       // the queued write's caller resumes at its cancel, while the holder still holds the writer
       queued.cancel()
       await #expect(throws: CancellationError.self) { try await queued.value }
@@ -175,7 +175,7 @@ import Testing
       let holder = Task { try await db.read { _ in try latch.hold() } }
       try await latch.waitEntered()
       let queued = Task { try await db.read { _ in ran.add() } }
-      while db.queuedReads == 0, !Task.isCancelled { await Task.yield() }
+      try await until { db.queuedReads > 0 }
       queued.cancel()
       await #expect(throws: CancellationError.self) { try await queued.value }
       latch.release()
