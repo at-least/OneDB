@@ -51,6 +51,8 @@ import Testing
         "INSERT INTO \"t\" (\"x\") VALUES (\(1) + :x)",
         "INSERT INTO \"t\" (\"x\") VALUES (?)", "INSERT INTO \"t\" (\"x\") VALUES (\(1) + ?)",
         "INSERT INTO \"t\" (\"x\") VALUES (\(1) + ?1)",
+        "INSERT INTO \"t\" (\"x\") VALUES (\(1) + :value1)",
+        "INSERT INTO \"t\" (\"x\") VALUES (:value1 + \(1))",
       ] {
         await #expect(throws: SQLiteError.handParameter(sql: named.text)) {
           try await db.write { tx in try tx.execute(named) }
@@ -67,6 +69,22 @@ import Testing
         _ = try await db.read { tx in try tx.rows(named) }
       }
       #expect(try await count(db) == 0)
+    }
+  }
+
+  @Test func aValueInATriggersOrAViewsBodyIsRefusedWithItsFix() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let n = 5
+      for sql: SQL in [
+        "CREATE TRIGGER \"g\" AFTER INSERT ON \"t\" BEGIN DELETE FROM \"t\" WHERE \"x\" = \(n); END",
+        "CREATE VIEW \"v\" AS SELECT \"x\" FROM \"t\" WHERE \"x\" = \(n)",
+      ] {
+        let refused = await #expect(throws: SQLiteError.self) {
+          try await db.write { tx in try tx.execute(sql) }
+        }
+        #expect(refused?.description.contains("write an integer there as \\(literal:)") == true)
+      }
     }
   }
 
@@ -235,12 +253,18 @@ import Testing
     }
   }
 
-  /// The id is the statement's own: SQLite's last inserted rowid stays an earlier row's after a statement that
-  /// inserted none.
-  @Test func insertReturnsTheRowidItsStatementInsertedAndRefusesNone() async throws {
+  /// The id of an inserted row is what RETURNING gives of that statement: its own row, each of several, none when it
+  /// inserted none, and a key that is no rowid.
+  @Test func anInsertedRowsIdIsReadWithRETURNING() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let ids: [Int64] = try await db.write { tx in
+      @Sendable func insertingUnlessNamed(_ name: String) -> SQL {
+        """
+        INSERT INTO "named" ("name") SELECT \(name) WHERE NOT EXISTS (SELECT 1 FROM "named" WHERE "name" = \(name))
+        RETURNING "id"
+        """
+      }
+      try await db.write { tx in
         try tx.execute(
           "CREATE TABLE \"named\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT NOT NULL UNIQUE, \"n\" INTEGER NOT NULL DEFAULT 0) STRICT"
         )
@@ -248,36 +272,26 @@ import Testing
         try tx.execute(
           "CREATE TRIGGER \"logged\" AFTER INSERT ON \"named\" BEGIN INSERT INTO \"log\" (\"id\", \"x\") VALUES (NEW.\"id\" + 100, NEW.\"name\"); END"
         )
-        return [
-          try tx.insert("INSERT INTO \"named\" (\"name\") VALUES (\("a"))"),
-          try tx.insert("INSERT INTO \"named\" (\"name\") VALUES (\("b")), (\("c"))"),
-        ]
+        try tx.execute(
+          "CREATE TABLE \"coded\" (\"code\" TEXT PRIMARY KEY, \"n\" INTEGER NOT NULL) STRICT, WITHOUT ROWID"
+        )
+        let one: Int64? = try tx.row(
+          "INSERT INTO \"named\" (\"name\") VALUES (\("a")) RETURNING \"id\"")?[
+            "id"]
+        #expect(one == 1, "the statement's own row, not its trigger's")
+        let several: [Int64] = try tx.rows(
+          "INSERT INTO \"named\" (\"name\") VALUES (\("b")), (\("c")) RETURNING \"id\""
+        ).map { try $0["id"] }
+        #expect(several == [2, 3])
+        let none: Int64? = try tx.row(
+          "INSERT OR IGNORE INTO \"named\" (\"name\") VALUES ('a') RETURNING \"id\"")?["id"]
+        #expect(none == nil)
+        #expect(try tx.row(insertingUnlessNamed("a"))?["id"] as Int64? == nil)
+        #expect(try tx.row(insertingUnlessNamed("e"))?["id"] as Int64? == 4)
+        let code: String? = try tx.row(
+          "INSERT INTO \"coded\" (\"code\", \"n\") VALUES ('zh', 1) RETURNING \"code\"")?["code"]
+        #expect(code == "zh")
       }
-      #expect(ids == [1, 3], "the statement's own row, not its trigger's")
-      for sql in [
-        "INSERT OR IGNORE INTO \"named\" (\"name\") VALUES ('a')",
-        "INSERT INTO \"named\" (\"name\") VALUES ('a') ON CONFLICT (\"name\") DO UPDATE SET \"n\" = \"n\" + 1",
-        "INSERT INTO \"named\" (\"name\") SELECT 'd' WHERE NOT EXISTS (SELECT 1 FROM \"named\")",
-        "UPDATE \"named\" SET \"n\" = 5 WHERE \"name\" = 'b'",
-      ] as [SQL] {
-        await #expect(throws: SQLiteError.nothingInserted(sql: sql.text)) {
-          try await db.write { tx in try tx.insert(sql) }
-        }
-      }
-      // a statement that may insert nothing answers through RETURNING: no row, or the row's id
-      @Sendable func insertingUnlessNamed(_ name: String) -> SQL {
-        """
-        INSERT INTO "named" ("name") SELECT \(name) WHERE NOT EXISTS (SELECT 1 FROM "named" WHERE "name" = \(name))
-        RETURNING "id"
-        """
-      }
-      let found: [Int64?] = try await db.write { tx in
-        [
-          try tx.row(insertingUnlessNamed("a"))?["id"],
-          try tx.row(insertingUnlessNamed("e"))?["id"],
-        ]
-      }
-      #expect(found == [nil, 4])
     }
   }
 
@@ -483,6 +497,47 @@ import Testing
       // dropped, and prepared again like any other
       #expect(try connection.execute(first, []) == 1)
       #expect(connection.keptCount == Connection.keptLimit)
+    }
+  }
+
+  /// Written with the schema's name and no TEMP, SQLite tells the authorizer nothing temporary is made: the write is
+  /// refused by what it wrote, and nothing of it stays, whether or not the body let the refusal out.
+  @Test(arguments: [
+    "CREATE TABLE temp.\"t\" (\"x\" INTEGER)", "CREATE VIEW temp.\"mine\" AS SELECT 1 AS \"x\"",
+    "CREATE TRIGGER temp.\"mine\" AFTER INSERT ON \"t\" BEGIN DELETE FROM \"t\"; END",
+  ])
+  func aTemporaryObjectNamedByItsSchemaIsRefusedAndNothingOfItStays(_ making: String) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      await #expect(throws: SQLiteError.connectionSetting(sql: making)) {
+        try await db.write { tx in try tx.execute(SQL(trusted: making)) }
+      }
+      await #expect(throws: SQLiteError.connectionSetting(sql: making)) {
+        try await db.write { tx in
+          _ = try? tx.execute(SQL(trusted: making))
+          _ = try? tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        }
+      }
+      let left: [Int64] = try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
+        return [
+          try tx.row("SELECT count(*) AS \"n\" FROM sqlite_temp_schema")?["n"] ?? -1,
+          try tx.row("SELECT count(*) AS \"n\" FROM main.\"t\"")?["n"] ?? -1,
+        ]
+      }
+      #expect(left == [0, 1])
+    }
+  }
+
+  /// An open that fails after its connection ran a statement releases the connection: its file is no longer open.
+  @Test func anOpenThatFailsLeavesNoFileOpen() async throws {
+    try await withScratch { folder in
+      let name = "read-only-\(UUID().uuidString).db"
+      let path = folder.appending(path: name).path
+      #expect(FileManager.default.createFile(atPath: path, contents: Data()))
+      try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: path)
+      #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      #expect(openPaths().filter { $0.hasSuffix(name) } == [])
     }
   }
 

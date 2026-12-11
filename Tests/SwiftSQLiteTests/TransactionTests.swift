@@ -336,6 +336,27 @@ import Testing
     }
   }
 
+  /// A reference SQLite cannot check (its parent column is no key) fails the check before the commit, and the error
+  /// names that check, not a statement the caller never wrote.
+  @Test func aReferenceThatCannotBeCheckedIsNamedAsTheChecksFailure() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.writeWithoutForeignKeys { tx in
+          try tx.execute("CREATE TABLE \"p\" (\"a\" INTEGER) STRICT")
+          try tx.execute("CREATE TABLE \"c\" (\"a\" INTEGER REFERENCES \"p\" (\"a\")) STRICT")
+          try tx.execute("INSERT INTO \"c\" (\"a\") VALUES (1)")
+        }
+      }
+      guard case .failed(let failure) = refused else {
+        Issue.record("\(String(describing: refused))")
+        return
+      }
+      #expect(failure.sql == "the check of every foreign key before the commit")
+      #expect(failure.message.contains("foreign key mismatch"))
+    }
+  }
+
   @Test func aRebuildThatLeavesARowReferringToNothingIsRolledBackAndNamesIt() async throws {
     try await withScratch { folder in
       let db = try await family(folder)

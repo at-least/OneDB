@@ -48,12 +48,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// The interpolated value numbered `value` (from 1) is no parameter where it stands: inside a quoted string or a
   /// comment it is text.
   case valueNotAParameter(sql: String, value: Int)
-  /// `execute` or `insert` was given a statement that returns rows, or `rows` or `row` one that returns none.
+  /// `execute` was given a statement that returns rows, or `rows` or `row` one that returns none.
   case wrongCall(sql: String, returnsRows: Bool)
   /// A read's statement would write.
   case writeInRead(sql: String)
-  /// `insert` ran a statement that inserted no row with a rowid.
-  case nothingInserted(sql: String)
   /// `row` found a second row.
   case severalRows(sql: String)
   /// No column of the result has the name read.
@@ -89,6 +87,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         + (f.message.hasPrefix("near \":value")
           ? "; if a value stands there where SQLite takes no parameter, write a table's or column's name as \\(identifier:), an integer as \\(literal:)"
           : "")
+        + (f.message.hasSuffix("cannot use variables")
+          || f.message == "parameters are not allowed in views"
+          ? "; the body of a trigger or a view takes no value: write an integer there as \\(literal:), any other in the SQL itself"
+          : "")
         + (f.code == 6
           ? "; this statement cannot run inside a transaction, which every body is" : "")
     case .noStatement(let sql):
@@ -109,11 +111,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "the interpolated value :value\(value) of \(quoted(sql)) stands inside quotes or a comment, where it is text and no parameter: join it in SQL, as in LIKE '%' || \\(value) || '%'"
     case .wrongCall(let sql, let returnsRows):
       returnsRows
-        ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row, not execute or insert"
-        : "\(quoted(sql)) returns no rows: run it with tx.execute or tx.insert inside db.write, not rows or row"
+        ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row, not execute"
+        : "\(quoted(sql)) returns no rows: run it with tx.execute inside db.write, not rows or row"
     case .writeInRead(let sql): "\(quoted(sql)) writes: run it inside db.write, not db.read"
-    case .nothingInserted(let sql):
-      "\(quoted(sql)) inserted no row, so tx.insert has no rowid to return: run a statement that may insert nothing (INSERT OR IGNORE, an upsert, an INSERT … SELECT, an UPDATE) with tx.execute, and read an id with RETURNING through tx.row"
     case .severalRows(let sql):
       "\(quoted(sql)) returned more than one row to tx.row: make it select one (a key, or ORDER BY … LIMIT 1), or read tx.rows"
     case .noSuchColumn(let column, let sql, let columns):
@@ -133,7 +133,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         ? "SQLite rolled this transaction back after an error the body caught, so nothing was committed: let the error end the body"
         : "SQLite rolled this transaction back after an earlier error, so \(quoted(sql)) was not run: let the error end the body"
     case .foreignKeyViolations(let violations):
-      "the body left rows referring to rows that are not there, so nothing was committed: "
+      "rows refer to rows that are not there, so nothing was committed: "
         + violations.map {
           "\(quoted($0.table)) rowid \($0.rowID.map(String.init) ?? "none") refers to \(quoted($0.parent))"
         }.joined(separator: "; ")

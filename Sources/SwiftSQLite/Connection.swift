@@ -16,6 +16,8 @@ final class Authorizer {
   var deniedSetting = false
   /// While what follows a call's first statement is parsed: nothing of it may act, since the call is refused.
   var refuseAll = false
+  /// The statement being parsed makes a table, an index, a trigger or a view.
+  var makesSchema = false
 }
 
 /// What makes or drops a temporary table, index, trigger or view.
@@ -41,6 +43,11 @@ private let authorize:
     guard let box else { return SQLITE_OK }
     let authorizer = Unmanaged<Authorizer>.fromOpaque(box).takeUnretainedValue()
     if authorizer.refuseAll { return SQLITE_DENY }
+    if action == SQLITE_CREATE_INDEX || action == SQLITE_CREATE_TABLE
+      || action == SQLITE_CREATE_TRIGGER || action == SQLITE_CREATE_VIEW
+    {
+      authorizer.makesSchema = true
+    }
     // every column read comes through here: the few actions in question are told apart first
     let control = action == SQLITE_TRANSACTION || action == SQLITE_SAVEPOINT
     let setting =
@@ -60,9 +67,6 @@ private let authorize:
     return SQLITE_DENY
   }
 
-/// A rowid no row has: what `insert` sets as the last inserted before its statement, to know that it inserted one.
-private let noRowID = Int64.min
-
 /// Confined to one thread at a time: the opener's until its lane's thread starts, then that thread's alone.
 final class Connection: @unchecked Sendable {
   let handle: OpaquePointer
@@ -71,10 +75,12 @@ final class Connection: @unchecked Sendable {
   /// How many of a body's statements stay prepared.
   static let keptLimit = 128
   /// A body's statements by their text, each with the count `used` stood at when it last ran.
-  private var kept: [String: (statement: OpaquePointer, used: UInt64)] = [:]
+  private var kept: [String: (statement: OpaquePointer, used: UInt64, makesSchema: Bool)] = [:]
   private var used: UInt64 = 0
   /// The package's own (BEGIN, COMMIT, ROLLBACK, its PRAGMAs): apart, since they were prepared with transaction
   /// control allowed, and a body's `COMMIT` must meet the authorizer, not one of these.
+  /// The first statement of the write under way that wrote to the temporary schema.
+  var madeTemporary: String?
   private var ownKept: [String: OpaquePointer] = [:]
   var keptCount: Int { kept.count }
   func keeps(_ sql: String) -> Bool { kept[sql] != nil }
@@ -106,13 +112,14 @@ final class Connection: @unchecked Sendable {
       }
       if !writer { try control("PRAGMA query_only = ON") }
     } catch {
-      sqlite3_close_v2(handle)
+      // with the statements it kept: a connection is not released while one of its statements lives
+      close()
       throw error
     }
   }
 
   func close() {
-    for (statement, _) in kept.values { sqlite3_finalize(statement) }
+    for entry in kept.values { sqlite3_finalize(entry.statement) }
     for statement in ownKept.values { sqlite3_finalize(statement) }
     kept = [:]
     ownKept = [:]
@@ -123,11 +130,12 @@ final class Connection: @unchecked Sendable {
   private func statement(for sql: String) throws(SQLiteError) -> OpaquePointer {
     used += 1
     if let found = kept[sql] {
-      kept[sql] = (found.statement, used)
+      kept[sql] = (found.statement, used, found.makesSchema)
       return found.statement
     }
+    authorizer.makesSchema = false
     let made = try prepare(sql)
-    if writesANumberByHand(sql) {
+    if writesAParameterByHand(sql) {
       sqlite3_finalize(made)
       throw .handParameter(sql: sql)
     }
@@ -135,14 +143,17 @@ final class Connection: @unchecked Sendable {
       sqlite3_finalize(oldest.value.statement)
       kept[oldest.key] = nil
     }
-    kept[sql] = (made, used)
+    kept[sql] = (made, used, authorizer.makesSchema)
     return made
   }
 
-  /// `sql` holds a `?` that is a parameter. One with a number (`?1`) stands for the interpolated value SQLite gave
-  /// that number, so the statement's parameters alone do not show it: with each interpolated value written as NULL,
-  /// a parameter that remains was written by hand. Asked once for a text, and only of one that holds a `?` at all.
-  private func writesANumberByHand(_ sql: String) -> Bool {
+  /// `sql` holds a parameter that stands for an interpolated value without being it, which the statement's
+  /// parameters alone do not show: a value's own name written a second time, or a `?` with a number (`?1`), which
+  /// SQLite gives the value of that number. With each interpolated value written as NULL, a parameter that remains
+  /// was written by hand. Asked once for a text.
+  private func writesAParameterByHand(_ sql: String) -> Bool {
+    let names = sql.matches(of: /:value[0-9]+/).map(\.output)
+    if Set(names).count != names.count { return true }
     guard sql.utf8.contains(UInt8(ascii: "?")) else { return false }
     let without = sql.replacing(/:value[0-9]+/, with: "NULL")
     var statement: OpaquePointer?
@@ -213,9 +224,17 @@ final class Connection: @unchecked Sendable {
   /// Every row of the file that refers to a row that is not there (the first hundred).
   func foreignKeyViolations() throws(SQLiteError) -> [SQLiteForeignKeyViolation] {
     let sql = "SELECT \"table\", \"rowid\", \"parent\" FROM pragma_foreign_key_check LIMIT 100"
-    return try rows(sql, [], readOnly: false, atMostOne: false).map { row throws(SQLiteError) in
-      SQLiteForeignKeyViolation(
-        table: try row["table"], rowID: try row["rowid"], parent: try row["parent"])
+    do throws(SQLiteError) {
+      return try rows(sql, [], readOnly: false, atMostOne: false).map { row throws(SQLiteError) in
+        SQLiteForeignKeyViolation(
+          table: try row["table"], rowID: try row["rowid"], parent: try row["parent"])
+      }
+    } catch .failed(let f) {
+      // the check is the package's statement, not the caller's: named for what it is
+      throw .failed(
+        SQLiteFailure(
+          code: f.code, extendedCode: f.extendedCode, message: f.message,
+          sql: "the check of every foreign key before the commit"))
     }
   }
 
@@ -223,22 +242,6 @@ final class Connection: @unchecked Sendable {
   /// statement's after one that is no INSERT, UPDATE or DELETE: such a one leaves the total as it was, and counts 0.
   func execute(_ sql: String, _ binds: [(any SQLiteConvertible)?]) throws(SQLiteError) -> Int {
     let before = sqlite3_total_changes64(handle)
-    try runWithoutRows(sql, binds)
-    return sqlite3_total_changes64(handle) == before ? 0 : Int(sqlite3_changes64(handle))
-  }
-
-  /// Runs one statement that returns no rows; the rowid it inserted, refused when it inserted none.
-  func insert(_ sql: String, _ binds: [(any SQLiteConvertible)?]) throws(SQLiteError) -> Int64 {
-    sqlite3_set_last_insert_rowid(handle, noRowID)
-    try runWithoutRows(sql, binds)
-    let id = sqlite3_last_insert_rowid(handle)
-    guard id != noRowID else { throw .nothingInserted(sql: sql) }
-    return id
-  }
-
-  private func runWithoutRows(_ sql: String, _ binds: [(any SQLiteConvertible)?])
-    throws(SQLiteError)
-  {
     let statement = try statement(for: sql)
     defer { rest(statement) }
     guard sqlite3_column_count(statement) == 0 else {
@@ -247,6 +250,16 @@ final class Connection: @unchecked Sendable {
     try bind(statement, binds, sql)
     let rc = sqlite3_step(statement)
     guard rc == SQLITE_DONE else { throw failure(rc, sql) }
+    // written `temp.name` with no TEMP, a table, a view or a trigger is made temporary and the authorizer is told
+    // of an ordinary one: what the statement left in the temporary schema shows it
+    if kept[sql]?.makesSchema == true {
+      let temporary = "SELECT 1 AS \"made\" FROM sqlite_temp_schema LIMIT 1"
+      if try !rows(temporary, [], readOnly: false, atMostOne: false).isEmpty {
+        madeTemporary = madeTemporary ?? sql
+        throw .connectionSetting(sql: sql)
+      }
+    }
+    return sqlite3_total_changes64(handle) == before ? 0 : Int(sqlite3_changes64(handle))
   }
 
   /// Prepares, binds and runs one statement that returns rows; a second row is refused when `atMostOne`.

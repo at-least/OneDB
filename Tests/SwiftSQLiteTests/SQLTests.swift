@@ -78,6 +78,20 @@ import Testing
     }
   }
 
+  /// What follows a value is no part of its parameter's name: `\(a)\(literal: 5)` is not the fifteenth value.
+  @Test func aValuesParameterEndsWhereTheValueDoes() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "SELECT \(3) + \(4)\(literal: 0) AS \"n\""
+      #expect(sql.text == "SELECT :value1 + :value2 0 AS \"n\"")
+      await #expect(throws: SQLiteError.self) { _ = try await db.read { tx in try tx.rows(sql) } }
+      let apart: Int64? = try await db.read { tx in
+        try tx.row("SELECT \(3) +\(literal: 5)-\(4)AS \"n\"")?["n"]
+      }
+      #expect(apart == 4)
+    }
+  }
+
   @Test func aNegativeLiteralAfterAMinusBeginsNoComment() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

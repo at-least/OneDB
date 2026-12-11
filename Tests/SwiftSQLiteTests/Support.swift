@@ -94,3 +94,19 @@ final class Counter: Sendable {
   func add() { value.withLock { $0 += 1 } }
   var now: Int { value.withLock { $0 } }
 }
+
+/// The path of each file this process holds open.
+func openPaths() -> [String] {
+  #if canImport(Darwin)
+    return (0..<getdtablesize()).compactMap { descriptor in
+      var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
+      guard fcntl(descriptor, F_GETPATH, &buffer) != -1 else { return nil }
+      return String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
+    }
+  #else
+    let folder = "/proc/self/fd/"
+    return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).compactMap {
+      try? FileManager.default.destinationOfSymbolicLink(atPath: folder + $0)
+    }
+  #endif
+}

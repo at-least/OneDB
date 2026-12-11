@@ -2,7 +2,7 @@
 // becomes a parameter, never text, so no value can change what the statement is.
 import Foundation
 
-/// The SQL of one call. Made only from a string literal: `"SELECT … WHERE \"id\" = \(id)"` binds `id` to a `?`. A
+/// The SQL of one call. Made only from a string literal: `"SELECT … WHERE \"id\" = \(id)"` binds `id` to a parameter. A
 /// `String` is not accepted where a `SQL` is asked (the literal's own text is a `StaticString`, which no running
 /// program can make), and an interpolated value of a type outside the closed set does not compile.
 public struct SQL: Sendable, ExpressibleByStringInterpolation {
@@ -18,7 +18,13 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     self.binds = binds
     // numbered here, once the whole statement is known: a part brought in by \(sql:) has no numbers of its own
     var text = pieces[0]
-    for (n, piece) in pieces.dropFirst().enumerated() { text += SQL.parameter(n + 1) + piece }
+    for (n, piece) in pieces.dropFirst().enumerated() {
+      // a digit or a letter next would be read as the rest of the name
+      let joins = piece.unicodeScalars.first.map {
+        $0 == "_" || CharacterSet.alphanumerics.contains($0)
+      }
+      text += SQL.parameter(n + 1) + (joins == true ? " " : "") + piece
+    }
     self.text = text
   }
 

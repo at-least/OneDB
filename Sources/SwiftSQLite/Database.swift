@@ -76,12 +76,15 @@ public final class SQLiteDatabase: Sendable {
     on connection: Connection, checkingForeignKeys: Bool, _ body: (SQLiteWriteTx) throws -> T
   ) throws -> T {
     try connection.control("BEGIN IMMEDIATE")
+    connection.madeTemporary = nil
     let tx = SQLiteWriteTx(connection)
     do {
       let value = try body(tx)
       tx.end()
       // a body that caught the error SQLite rolled back on has nothing left to commit
       guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: "COMMIT") }
+      // a body that caught that refusal still commits nothing temporary
+      if let sql = connection.madeTemporary { throw SQLiteError.connectionSetting(sql: sql) }
       if checkingForeignKeys {
         let violations = try connection.foreignKeyViolations()
         guard violations.isEmpty else { throw SQLiteError.foreignKeyViolations(violations) }
@@ -155,15 +158,10 @@ public final class SQLiteWriteTx: SQLiteReadTx {
   init(_ connection: Connection) { super.init(connection, writes: true) }
 
   /// Runs one statement that returns no rows; the rows it changed itself (a trigger's and a cascade's not counted;
-  /// 0 for a statement that is no INSERT, UPDATE or DELETE).
+  /// 0 for a statement that is no INSERT, UPDATE or DELETE). The id of an inserted row is read with RETURNING,
+  /// through `row`: `try tx.row("INSERT … RETURNING \"id\"")?["id"]`, nil when the statement inserted none.
   @discardableResult
   public func execute(_ sql: SQL) throws(SQLiteError) -> Int {
     try open(sql.text).execute(sql.text, sql.binds)
-  }
-
-  /// Runs one statement that inserts a row and returns no rows; the rowid of the row it inserted (the last, of
-  /// several). A statement that inserted none is refused (`nothingInserted`), never answered with an earlier row's id.
-  public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 {
-    try open(sql.text).insert(sql.text, sql.binds)
   }
 }

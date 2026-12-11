@@ -22,7 +22,7 @@ The compiler refuses:
 - a value of a type outside the closed set (Int64, Int, Double, Bool, String, Data, Date, SQLiteValue, an Optional of
   one, a list `[Int64]` or `[String]`) interpolated into SQL or read from a row: the set has no way in for a type of
   your own, which goes through its `rawValue`;
-- `execute` or `insert` inside a read.
+- `execute` inside a read.
 
 Each of these is a planted file in the tests that must not compile.
 
@@ -31,11 +31,12 @@ is. This holds for what is written by accident: `SQL(trusted:)` takes a `String`
 one place to look when asking where SQL could come from outside a literal.
 
 At run time, before SQLite runs anything, a call is refused when it holds no statement or more than one, when it
-would begin or end a transaction or change its connection (a `PRAGMA` that sets, `ATTACH`), when a read's statement
-would write, when `execute` is given a statement that returns rows or `rows` one that returns none, and when a value
-was interpolated where SQLite takes no parameter (inside quotes, or in a name's place). After the statement ran, a
-call is refused when `row` finds a second row, when `insert` inserted no row (the write rolls back with the throw),
-and when a column read does not hold the type asked for (the error names the column and the SQL).
+would begin or end a transaction or change its connection (a `PRAGMA` that sets, `ATTACH`, a temporary table, view
+or trigger), when a read's statement would write, when `execute` is given a statement that returns rows or `rows` one
+that returns none, when a value was interpolated where SQLite takes no parameter (inside quotes, or in a name's
+place), and when the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values
+interpolated and no others. After the statement ran, a call is refused when `row` finds a second row, and when a
+column read does not hold the type asked for (the error names the column and the SQL).
 
 ## Use
 
@@ -46,8 +47,8 @@ import SwiftSQLite
 
 let db = try SQLiteDatabase(path: "/srv/db/app.db")
 
-let id = try await db.write { tx in
-  try tx.insert("INSERT INTO \"stories\" (\"name\", \"made_at\") VALUES (\(name), \(Date()))")
+let id: Int64? = try await db.write { tx in
+  try tx.row("INSERT INTO \"stories\" (\"name\", \"made_at\") VALUES (\(name), \(Date())) RETURNING \"id\"")?["id"]
 }
 
 let names: [String] = try await db.read { tx in
@@ -56,8 +57,8 @@ let names: [String] = try await db.read { tx in
 ```
 
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
-  called. Inside it: `execute` (returns the rows its statement changed), `insert` (returns the rowid its statement
-  inserted), `rows`, `row`.
+  called. Inside it: `execute` (returns the rows its statement changed), `rows`, `row`. An inserted row's id is read
+  with `RETURNING`, through `row`: nil when the statement inserted none.
 - `writeWithoutForeignKeys` is a write for a migration that rebuilds a table others reference (create the new one,
   copy, DROP the old, RENAME): foreign keys are not enforced while its body runs, so the DROP deletes no child row.
   Every reference is checked before the commit, and a row left referring to nothing rolls it all back.
@@ -76,7 +77,7 @@ let names: [String] = try await db.read { tx in
   `PRAGMA user_version` and `PRAGMA defer_foreign_keys`.
 - Not here, on purpose: a migrator (keep the schema's version in `PRAGMA user_version`, written inside the write that
   makes the change), a query builder, record mapping, observation, savepoints, custom SQL functions, `ATTACH`,
-  in-memory databases.
+  temporary tables, in-memory databases.
 
 The file is an ordinary SQLite file: the `sqlite3` program and other libraries read it while it is open here.
 
