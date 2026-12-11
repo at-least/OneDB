@@ -195,6 +195,15 @@ import Testing
       // to SQLite a character past ASCII is a letter: here the column's name, not the rest of the parameter's
       let named: Int64? = try await db.read { tx in try tx.row("SELECT \(3)😀")?["😀"] }
       #expect(named == 3)
+      let called: SQL = "SELECT \(3)(2) AS \"n\""
+      #expect(called.text == "SELECT :value1 (2) AS \"n\"")
+      let refused = await #expect(throws: SQLiteError.self) {
+        _ = try await db.read { tx in try tx.rows(called) }
+      }
+      guard case .failed = refused else {
+        Issue.record("\(String(describing: refused))")
+        return
+      }
       let dollar: SQL = "SELECT \(3)$x AS \"n\""
       #expect(dollar.text == "SELECT :value1 $x AS \"n\"")
       await #expect(throws: SQLiteError.self) {

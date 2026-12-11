@@ -64,12 +64,12 @@ private let authorize:
     }
     if !setting {
       guard argument != nil, let name else { return SQLITE_OK }
-      // `PRAGMA temp.user_version = 4` would stay on this connection alone
-      if let schema, strcmp(schema, "temp") == 0 {
+      let pragma = String(cString: name).lowercased()
+      // the temporary schema's version would stay on this connection alone
+      if pragma == "user_version", let schema, strcmp(schema, "temp") == 0 {
         authorizer.deniedSetting = true
         return SQLITE_DENY
       }
-      let pragma = String(cString: name).lowercased()
       if pragma == "defer_foreign_keys" { authorizer.setDeferral = true }
       if pragmasWithArgument.contains(pragma) { return SQLITE_OK }
     }
@@ -175,7 +175,7 @@ final class Connection: @unchecked Sendable {
     }
     authorizer.makesSchema = false
     let made = try prepare(sql)
-    if writesAParameterByHand(pieces) {
+    if writesAParameterByHand(pieces, in: made) {
       sqlite3_finalize(made)
       throw .handParameter(sql: sql)
     }
@@ -192,15 +192,19 @@ final class Connection: @unchecked Sendable {
   /// written a second time. Asked once for a text, of the text as it was written between its values: prepared with
   /// each value under a number above all of theirs, a parameter with one of their numbers or names was written by
   /// hand. A quoted string or a comment that holds such a name is no parameter, and is left alone.
-  private func writesAParameterByHand(_ pieces: [String]) -> Bool {
+  private func writesAParameterByHand(_ pieces: [String], in made: OpaquePointer) -> Bool {
     let values = pieces.count - 1
-    guard values > 0 else { return false }
+    // SQLite numbers parameters up to 32766: past half of that the values cannot be moved above themselves
+    guard values > 0, values * 2 <= 32766 else { return false }
     var apart = pieces[0]
     for (n, piece) in pieces.dropFirst().enumerated() { apart += " ?\(values + n + 1) " + piece }
     var statement: OpaquePointer?
     defer { sqlite3_finalize(statement) }
     guard sqlite3_prepare_v3(handle, apart, -1, 0, &statement, nil) == SQLITE_OK else {
-      return false
+      // the statement stands only with a value's name in it: a value is part of a quoted name. With every value's
+      // parameter there all the same, one of them was written by hand; with one missing, the bind names it
+      return sqlite3_bind_parameter_count(made) == values
+        && (1...values).allSatisfy { sqlite3_bind_parameter_index(made, SQL.parameter($0)) != 0 }
     }
     return (1...values).contains {
       sqlite3_bind_parameter_name(statement, Int32($0)) != nil

@@ -61,8 +61,12 @@ let names: [String] = try await db.read { tx in
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the rows its statement changed), `rows`, `row`. An inserted row's id is read
   with `RETURNING`, through `row`: nil when the statement inserted none.
+- There is no observation: a caller that shows data another call may change reads it again when it wants it fresh.
+  `PRAGMA data_version` is no shortcut for that here: SQLite counts it for each connection apart, and two reads may
+  run on two connections.
 - `db.vacuum()` rebuilds the file to the size its rows need, after a large deletion: SQLite runs VACUUM in no
-  transaction, so no body can.
+  transaction, so no body can. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
+  included, until the database is let go.
 - `writeWithoutForeignKeys` is a write for a migration that rebuilds a table others reference (create the new one,
   copy, DROP the old, RENAME): foreign keys are not enforced while its body runs, so the DROP deletes no child row.
   Every reference is checked before the commit, and a row left referring to nothing rolls it all back.

@@ -76,7 +76,9 @@ public final class SQLiteDatabase: Sendable {
   /// follows a large deletion. SQLite runs VACUUM in no transaction, so no body can; it runs here on the writer
   /// connection, in its turn among the writes, and needs free disk space of about the file's size while it runs.
   /// Reads go on beside it and it waits for none. The file has its new size once the log has been copied into it,
-  /// which is done before this returns unless a read under way still needs the log: then at a later write.
+  /// which is done before this returns unless a read under way still needs the log: then at a later write. The log
+  /// file beside it (`-wal`) is not made smaller, by this or by anything while the database is open: it keeps the
+  /// size of the largest write since, and goes when the database is let go.
   public func vacuum() async throws {
     try await writer.perform { connection in
       try connection.control("VACUUM")

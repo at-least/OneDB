@@ -73,6 +73,15 @@ import Testing
         _ = try await db.read { tx in try tx.rows(named) }
       }
       #expect(try await count(db) == 0)
+      // a value inside a quoted name that happens to exist, and its own name by hand beside it
+      let part = ":value1"
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"q\" (\"c:value1\" INTEGER) STRICT")
+      }
+      let inAName: SQL = "SELECT \"c\(part)\" AS \"x\", :value1 AS \"y\" FROM \"q\""
+      await #expect(throws: SQLiteError.handParameter(sql: inAName.text)) {
+        _ = try await db.read { tx in try tx.rows(inAName) }
+      }
       // a value's name inside a quoted string or a comment is text, and a ? there too: neither is a parameter
       let texts: [String] = try await db.read { tx in
         let row = try #require(
@@ -233,6 +242,7 @@ import Testing
     "PRAGMA index_info(\"i\")", "PRAGMA index_xinfo(\"i\")", "PRAGMA foreign_key_list(\"t\")",
     "PRAGMA foreign_key_check(\"t\")", "PRAGMA integrity_check(1)", "PRAGMA quick_check(1)",
     "PRAGMA optimize(2)", "PRAGMA incremental_vacuum(1)", "PRAGMA TABLE_INFO(\"t\")",
+    "PRAGMA temp.table_info(\"t\")", "PRAGMA main.user_version = 3",
   ])
   func aPragmaThatChangesNoConnectionIsAllowed(_ pragma: String) async throws {
     try await withScratch { folder in
