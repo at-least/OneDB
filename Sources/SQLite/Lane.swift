@@ -9,13 +9,9 @@ import Dispatch
 import Foundation
 import Synchronization
 
-protocol LaneJob: AnyObject, Sendable {
-  /// Runs the job on `connection`, on the lane's thread, if it was not cancelled first.
-  func run(on connection: Connection)
-}
-
 final class Lane: Sendable {
-  private let queue = Mutex<(jobs: [any LaneJob], isClosed: Bool)>(([], false))
+  /// Each job is a `Job`'s `run(on:)`: a closure, since the jobs of one queue return different types.
+  private let queue = Mutex<(jobs: [@Sendable (Connection) -> Void], isClosed: Bool)>(([], false))
   private let ready = DispatchSemaphore(value: 0)
   let threadCount: Int
 
@@ -45,7 +41,11 @@ final class Lane: Sendable {
       let job = Job(work)
       return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
-          if job.arm(continuation) { enqueue(job) }
+          guard job.arm(continuation) else {
+            continuation.resume(throwing: CancellationError())
+            return
+          }
+          enqueue { job.run(on: $0) }
         }
       } onCancel: {
         job.cancel()
@@ -57,28 +57,43 @@ final class Lane: Sendable {
   /// way to know a call is waiting.
   var queuedCount: Int { queue.withLock { $0.jobs.count } }
 
-  private func enqueue(_ job: any LaneJob) {
-    queue.withLock { $0.jobs.append(job) }
+  private func enqueue(_ job: @escaping @Sendable (Connection) -> Void) {
+    queue.withLock {
+      // no thread is left to run it, and its caller would wait for good
+      precondition(!$0.isClosed, "a call was queued on a database already let go")
+      $0.jobs.append(job)
+    }
     ready.signal()
+  }
+
+  /// What a thread woken by `ready` finds, under one lock: the lane is closed only once no job is queued.
+  private enum Next {
+    case job(@Sendable (Connection) -> Void)
+    case nothing
+    case closed
   }
 
   private func serve(_ connection: Connection) {
     while true {
       ready.wait()
-      let job: (any LaneJob)? = queue.withLock { $0.jobs.isEmpty ? nil : $0.jobs.removeFirst() }
-      guard let job else {
-        if queue.withLock({ $0.isClosed }) { break }
-        continue
+      let next: Next = queue.withLock {
+        if !$0.jobs.isEmpty { return .job($0.jobs.removeFirst()) }
+        return $0.isClosed ? .closed : .nothing
       }
-      job.run(on: connection)
+      switch next {
+      case .job(let run): run(connection)
+      case .nothing: continue
+      case .closed:
+        connection.close()
+        return
+      }
     }
-    connection.close()
   }
 }
 
 /// One call's work and its caller's continuation; every move between states is under the lock, and the work is
 /// dropped before the caller resumes.
-final class Job<T: Sendable>: LaneJob, @unchecked Sendable {
+private final class Job<T: Sendable>: @unchecked Sendable {
   typealias Work = (Connection) throws -> T
 
   private enum State {
@@ -86,7 +101,7 @@ final class Job<T: Sendable>: LaneJob, @unchecked Sendable {
     case made(Work)
     /// queued, its caller waiting
     case queued(Work, CheckedContinuation<T, any Error>)
-    /// cancelled before it was queued: `arm` resumes the caller
+    /// cancelled before it was queued: `arm` answers false, and its caller resumes the continuation
     case cancelledEarly
     case running
     case finished
@@ -97,10 +112,10 @@ final class Job<T: Sendable>: LaneJob, @unchecked Sendable {
 
   init(_ work: @escaping Work) { state = .made(work) }
 
-  /// Takes the caller's continuation; false when the caller was cancelled already (it is resumed here, the job
-  /// never queued).
+  /// Takes the caller's continuation, for `run` or `cancel` to resume; false when the caller was cancelled already:
+  /// the continuation is not taken, and the job is not to be queued.
   func arm(_ continuation: CheckedContinuation<T, any Error>) -> Bool {
-    let queued: Bool = lock.withLock {
+    lock.withLock {
       guard case .made(let work) = state else {
         state = .finished
         return false
@@ -108,8 +123,6 @@ final class Job<T: Sendable>: LaneJob, @unchecked Sendable {
       state = .queued(work, continuation)
       return true
     }
-    if !queued { continuation.resume(throwing: CancellationError()) }
-    return queued
   }
 
   /// The caller was cancelled: a job not yet started never will be, and its caller resumes now.
@@ -128,6 +141,7 @@ final class Job<T: Sendable>: LaneJob, @unchecked Sendable {
     waiting?.resume(throwing: CancellationError())
   }
 
+  /// Runs the job on `connection`, on the lane's thread, if it was not cancelled first.
   func run(on connection: Connection) {
     var work: Work?
     let continuation: CheckedContinuation<T, any Error>? = lock.withLock {

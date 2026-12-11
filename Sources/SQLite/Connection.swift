@@ -59,14 +59,14 @@ struct ParseReport {
 final class Authorizer {
   /// The parse `prepare` has under way: whose statement it is, and what the parse saw so far. Nil outside
   /// `prepare`, which alone writes and reads it.
-  var parse: (mode: ParseMode, report: ParseReport)?
+  fileprivate var parse: (mode: ParseMode, report: ParseReport)?
   /// Whose statement is being stepped: the rules for a parse SQLite starts with no `prepare` of the package's. That
   /// is a statement prepared again at its step after the schema changed (a kept one of a body's, or the package's
   /// COMMIT), the statements VACUUM runs inside its step (an ATTACH among them), the PRAGMA behind a
   /// `pragma_table_info('t')` read, and the second parse of the check for a parameter written by hand. Such a parse
   /// is answered and nothing of it is noted: the text is one already parsed under the same rules, or holds nothing
   /// to note (a table-valued PRAGMA takes no argument that sets).
-  var stepping = ParseMode.body
+  fileprivate var stepping = ParseMode.body
 
   private static let temporarySchemaActions: Set<Int32> = [
     SQLITE_CREATE_TEMP_INDEX, SQLITE_CREATE_TEMP_TABLE, SQLITE_CREATE_TEMP_TRIGGER,
@@ -136,7 +136,7 @@ private let authorize:
 
 /// Confined to one thread at a time: the opener's until its lane's thread starts, then that thread's alone.
 final class Connection: @unchecked Sendable {
-  let handle: OpaquePointer
+  private let handle: OpaquePointer
   private let authorizer = Authorizer()
 
   /// How many of a body's statements stay prepared.
@@ -306,30 +306,39 @@ final class Connection: @unchecked Sendable {
 
   var inTransaction: Bool { sqlite3_get_autocommit(handle) == 0 }
 
-  /// Runs the package's own statement (BEGIN, COMMIT, ROLLBACK, a PRAGMA with no answer read).
-  func control(_ sql: String) throws(SQLiteError) {
+  /// Gives `steps` the package's own statement of `sql` to step, every parse SQLite starts meanwhile answered as the
+  /// package's own (a statement prepared again after the schema changed, VACUUM's own statements), and leaves the
+  /// statement ready for its next run.
+  private func steppingOwn<T>(
+    _ sql: String, _ steps: (OpaquePointer) throws(SQLiteError) -> T
+  ) throws(SQLiteError) -> T {
     let statement = try ownStatement(for: sql)
-    // SQLite parses during these steps: a COMMIT again after the schema changed, VACUUM's own statements
     authorizer.stepping = .own
     defer { authorizer.stepping = .body }
     defer { rest(statement) }
-    var code = sqlite3_step(statement)
-    while code == SQLITE_ROW { code = sqlite3_step(statement) }
-    guard code == SQLITE_DONE else { throw failure(code, for: sql) }
+    return try steps(statement)
+  }
+
+  /// Runs the package's own statement (BEGIN, COMMIT, ROLLBACK, a PRAGMA with no answer read).
+  func control(_ sql: String) throws(SQLiteError) {
+    try steppingOwn(sql) { statement throws(SQLiteError) in
+      var code = sqlite3_step(statement)
+      while code == SQLITE_ROW { code = sqlite3_step(statement) }
+      guard code == SQLITE_DONE else { throw failure(code, for: sql) }
+    }
   }
 
   /// A PRAGMA's one TEXT answer.
   func pragma(_ sql: String) throws(SQLiteError) -> String {
-    let statement = try ownStatement(for: sql)
-    // SQLite parses the statement again at this step when the schema changed since it was kept
-    authorizer.stepping = .own
-    defer { authorizer.stepping = .body }
-    defer { rest(statement) }
-    let code = sqlite3_step(statement)
-    guard code == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else {
-      throw failure(code, for: sql)
+    try steppingOwn(sql) { statement throws(SQLiteError) in
+      let code = sqlite3_step(statement)
+      // SQLite's error is read only where SQLite failed: a PRAGMA that answers nothing is the package's mistake
+      guard code == SQLITE_ROW || code == SQLITE_DONE else { throw failure(code, for: sql) }
+      guard code == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else {
+        preconditionFailure("\(sql) gave no answer")
+      }
+      return String(cString: text)
     }
-    return String(cString: text)
   }
 
   /// Rolls back the open transaction, if SQLite has not already: what ends a body that threw, before its caller hears
@@ -488,29 +497,12 @@ final class Connection: @unchecked Sendable {
     return (prepared, report)
   }
 
-  /// The statement's parameters are the `valueCount` values interpolated, each under the name `SQL` wrote for it and none
-  /// else. One of them SQLite does not see was written inside quotes or a comment; any other parameter was written by
-  /// hand.
-  private func checkParameters(of statement: OpaquePointer, valueCount: Int, sql: String)
-    throws(SQLiteError)
-  {
-    let parameters = Int(sqlite3_bind_parameter_count(statement))
-    var asWritten = parameters == valueCount
-    // SQLite numbers named parameters in the order they first stand, so each is looked at by its own number
-    for n in 0..<(asWritten ? valueCount : 0) {
-      guard let name = sqlite3_bind_parameter_name(statement, Int32(n + 1)),
-        strcmp(name, SQL.parameter(n + 1)) == 0
-      else {
-        asWritten = false
-        break
-      }
+  /// The names of the statement's parameters by their numbers, from 1: nil for one with no name (a `?`, or a number
+  /// a `?N` left unused below it).
+  private func parameterNames(of statement: OpaquePointer) -> [String?] {
+    (0..<sqlite3_bind_parameter_count(statement)).map {
+      sqlite3_bind_parameter_name(statement, $0 + 1).map { String(cString: $0) }
     }
-    if asWritten { return }
-    for n in 1...max(valueCount, 1)
-    where n <= valueCount && sqlite3_bind_parameter_index(statement, SQL.parameter(n)) == 0 {
-      throw .valueNotAParameter(sql: sql, valueNumber: n)
-    }
-    throw .handParameter(sql: sql)
   }
 
   private func bind(
@@ -518,7 +510,12 @@ final class Connection: @unchecked Sendable {
   )
     throws(SQLiteError)
   {
-    try checkParameters(of: statement, valueCount: binds.count, sql: sql)
+    switch SQL.parameterFault(names: parameterNames(of: statement), valueCount: binds.count) {
+    case nil: break
+    case .valueNotAParameter(let valueNumber):
+      throw .valueNotAParameter(sql: sql, valueNumber: valueNumber)
+    case .handParameter: throw .handParameter(sql: sql)
+    }
     let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     for (i, bind) in binds.enumerated() {
       let n = Int32(i + 1)
@@ -582,7 +579,7 @@ final class Connection: @unchecked Sendable {
   }
 
   /// SQLite's answer `code` to `sql` as the error of its kind.
-  func failure(_ code: Int32, for sql: String) -> SQLiteError {
+  private func failure(_ code: Int32, for sql: String) -> SQLiteError {
     let extended = sqlite3_extended_errcode(handle)
     let failure = SQLiteFailure(
       code: extended & 0xff, extendedCode: extended,

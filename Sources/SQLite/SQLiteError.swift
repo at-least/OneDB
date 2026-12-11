@@ -111,11 +111,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .nulInSQL(let sql):
       "the SQL holds a NUL character, where SQLite would stop reading: \(quoted(sql)); interpolate such a value as \\(value)"
     case .notANumber(let sql, let value):
-      "the interpolated value :value\(value) of \(quoted(sql)) is a Double that is NaN, which SQLite stores as NULL: interpolate nil, or a number"
+      "the interpolated value \(SQL.parameter(value)) of \(quoted(sql)) is a Double that is NaN, which SQLite stores as NULL: interpolate nil, or a number"
     case .handParameter(let sql):
       "\(quoted(sql)) has a parameter written by hand: write each value where it goes as \\(value), never ?, ?1 or :name"
     case .valueNotAParameter(let sql, let value):
-      "the interpolated value :value\(value) of \(quoted(sql)) stands inside quotes or a comment, where it is text and no parameter: join it in SQL, as in LIKE '%' || \\(value) || '%'"
+      "the interpolated value \(SQL.parameter(value)) of \(quoted(sql)) stands inside quotes or a comment, where it is text and no parameter: join it in SQL, as in LIKE '%' || \\(value) || '%'"
     case .wrongCall(let sql, let returnsRows):
       returnsRows
         ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row, not tx.execute"
@@ -134,7 +134,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         ? "column \(quoted(column)) of \(quoted(sql)) is NULL: read it as \(wanted)?"
         : "column \(quoted(column)) of \(quoted(sql)) holds \(found.shown), which does not read as \(wanted)\(wanted.hasPrefix("Date") ? " (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC)" : ""): read it as the type it holds, or convert it in the SQL"
     case .dateOutOfRange(let date, let sql, let value):
-      "the interpolated value :value\(value) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
+      "the interpolated value \(SQL.parameter(value)) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
     case .transactionEnded:
       "this transaction value was used after its body returned: use it only inside the body it was given to"
     case .rolledBack(let sql):

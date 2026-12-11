@@ -33,6 +33,29 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   /// The name of the interpolated value numbered `number`, from 1.
   static func parameter(_ number: Int) -> String { ":value\(number)" }
 
+  /// What is wrong with a statement's parameters, where they are not its interpolated values.
+  enum ParameterFault: Equatable {
+    /// The value numbered `valueNumber`, from 1, is no parameter of the statement: it stands inside quotes or a
+    /// comment.
+    case valueNotAParameter(valueNumber: Int)
+    /// Every value is a parameter, and the statement has one more, or one in another place: written by hand.
+    case handParameter
+  }
+
+  /// Nil when a statement's parameters are the `valueCount` values interpolated, each under the name `parameter`
+  /// gives it and none else; otherwise what is wrong, the lowest value that is no parameter before a parameter
+  /// written by hand. `names` are the statement's parameter names by their numbers, as SQLite gives them: it numbers
+  /// named parameters in the order they first stand, so the values' names alone stand in the values' order.
+  static func parameterFault(names: [String?], valueCount: Int) -> ParameterFault? {
+    let wanted = (0..<valueCount).map { parameter($0 + 1) }
+    if names == wanted { return nil }
+    let found = Set(names.compactMap { $0 })
+    if let missing = wanted.firstIndex(where: { !found.contains($0) }) {
+      return .valueNotAParameter(valueNumber: missing + 1)
+    }
+    return .handParameter
+  }
+
   public init(stringLiteral value: StaticString) {
     self.init(pieces: [value.description], binds: [])
   }
@@ -46,8 +69,8 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   public init(trusted text: String) { self.init(pieces: [text], binds: []) }
 
   public struct Interpolation: StringInterpolationProtocol, Sendable {
-    var pieces = [""]
-    var binds: [(any SQLiteConvertible)?] = []
+    fileprivate var pieces = [""]
+    fileprivate var binds: [(any SQLiteConvertible)?] = []
 
     public init(literalCapacity: Int, interpolationCount: Int) {
       pieces.reserveCapacity(interpolationCount + 1)

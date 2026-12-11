@@ -110,8 +110,7 @@ public final class SQLiteDatabase: Sendable {
     defer { if notes.setsDeferral { connection.forgetKept() } }
     let tx = SQLiteWriteTx(connection, notes: notes)
     do {
-      let value = try body(tx)
-      tx.end()
+      let value = try run(body, with: tx)
       // a body that caught the error SQLite rolled back on has nothing left to commit
       guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: "COMMIT") }
       // a body that caught that refusal still commits nothing temporary
@@ -124,10 +123,16 @@ public final class SQLiteDatabase: Sendable {
       try connection.control("COMMIT")
       return value
     } catch {
-      tx.end()
       connection.rollbackIfOpen()
       throw error
     }
+  }
+
+  /// Runs `body` with its transaction's value, which refuses every use once `body` has returned or thrown: before
+  /// the transaction itself is ended, so a value that escaped its body never meets a later call's transaction.
+  private static func run<Tx: SQLiteReadTx, T>(_ body: (Tx) throws -> T, with tx: Tx) throws -> T {
+    defer { tx.end() }
+    return try body(tx)
   }
 
   /// A body that awaits. Without this, swiftc says only that an async function was passed where a synchronous one is
@@ -154,12 +159,10 @@ public final class SQLiteDatabase: Sendable {
       do {
         // a deferred BEGIN takes no snapshot until the first read: read now, so the snapshot is the body's start
         _ = try connection.pragma("PRAGMA schema_version")
-        let value = try body(tx)
-        tx.end()
+        let value = try Self.run(body, with: tx)
         try connection.control("COMMIT")
         return value
       } catch {
-        tx.end()
         connection.rollbackIfOpen()
         throw error
       }
@@ -199,15 +202,15 @@ public class SQLiteReadTx {
   /// Those of the write this is the transaction of; nil in a read, whose statements may not write.
   fileprivate let notes: WriteNotes?
 
-  init(_ connection: Connection, notes: WriteNotes?) {
+  fileprivate init(_ connection: Connection, notes: WriteNotes?) {
     self.connection = connection
     self.notes = notes
   }
 
-  func end() { connection = nil }
+  fileprivate func end() { connection = nil }
 
   /// The connection, while the transaction is open.
-  func connection(for sql: String) throws(SQLiteError) -> Connection {
+  fileprivate func connection(for sql: String) throws(SQLiteError) -> Connection {
     guard let connection else { throw .transactionEnded }
     guard connection.inTransaction else { throw .rolledBack(sql: sql) }
     return connection
@@ -250,7 +253,9 @@ public class SQLiteReadTx {
 
 /// A write's access to its transaction, given only to `write`'s body.
 public final class SQLiteWriteTx: SQLiteReadTx {
-  init(_ connection: Connection, notes: WriteNotes) { super.init(connection, notes: notes) }
+  fileprivate init(_ connection: Connection, notes: WriteNotes) {
+    super.init(connection, notes: notes)
+  }
 
   /// Runs one statement that returns no rows; the rows it changed itself (a trigger's and a cascade's not counted;
   /// 0 for a statement that is no INSERT, UPDATE or DELETE). The id of an inserted row is read with RETURNING,

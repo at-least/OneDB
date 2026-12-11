@@ -4,7 +4,7 @@ import Foundation
 /// The column names of one statement's result, shared by its rows: a class, so that each row holds one reference to
 /// them and not a copy of its four fields.
 final class Columns: Sendable {
-  let sql: String
+  fileprivate let sql: String
   let names: [String]
   private let index: [String: Int]
   private let repeated: Set<String>
@@ -21,7 +21,7 @@ final class Columns: Sendable {
     self.repeated = repeated
   }
 
-  func position(of name: String) throws(SQLiteError) -> Int {
+  fileprivate func position(of name: String) throws(SQLiteError) -> Int {
     guard let position = index[name] else {
       throw .noSuchColumn(column: name, sql: sql, columns: names)
     }
