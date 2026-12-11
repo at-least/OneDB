@@ -1,8 +1,8 @@
 # swift-sqlite
 
 - The gate is `scripts/gate.sh`: run it before each commit. Built and gated on lab (x86_64).
-- Sources/CSwiftSQLite/sqlite3.c, Sources/CSwiftSQLite/include/sqlite3.h, NOTICE's first section and
-  Tests/SwiftSQLiteTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never edit them by hand.
+- Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h, NOTICE's first section and
+  Tests/SQLiteTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never edit them by hand.
 - No `unsafeFlags`: SwiftPM refuses them in a package taken by version.
 - A new way for a caller to get the API wrong gets its refusal before it ships: a planted file in CompileTests when
   the compiler can refuse it (compiled with `-emit-sil`: a typecheck alone passes a transaction escaping into a Task),
@@ -16,4 +16,4 @@
 
 The mini's checkout is /Volumes/projects/swift-sqlite-package (its ~/projects/swift-sqlite is another project, an
 app), its session `swift-sqlite-dc`: `ask-mini swift-sqlite-dc "<message>"`. It runs the same gate (arm64), and builds
-for iOS: `xcodebuild -scheme SwiftSQLite -destination 'generic/platform=iOS' build`.
+for iOS: `xcodebuild -scheme SQLite -destination 'generic/platform=iOS' build`.

@@ -2,7 +2,7 @@
 // 200 rows of 64 KiB each (enough to spill into the WAL), prints "inside" and waits inside that transaction for the
 // test to kill it. It ends itself after 120 s (alarm) should the test not.
 import Foundation
-import SwiftSQLite
+import SQLite
 
 alarm(120)
 let arguments = CommandLine.arguments

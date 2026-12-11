@@ -1,6 +1,6 @@
 // A statement's values are parameters, never text: what is interpolated into a SQL literal cannot change the statement.
 import Foundation
-import SwiftSQLite
+import SQLite
 import Testing
 
 @Suite struct SQLTests {

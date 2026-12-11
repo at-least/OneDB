@@ -1,6 +1,6 @@
 // The SQLite linked is the one vendored, built with the options Package.swift states.
-import CSwiftSQLite
-import SwiftSQLite
+import CSQLite
+import SQLite
 import Testing
 
 /// `PRAGMA compile_options` of the build, but `COMPILER=` (which names the compiler's version): Package.swift's defines

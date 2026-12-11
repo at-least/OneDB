@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-@testable import SwiftSQLite
+@testable import SQLite
 
 /// A time column as a schema would constrain it: TEXT holding exactly the stored form.
 let timeTable: SQL = """

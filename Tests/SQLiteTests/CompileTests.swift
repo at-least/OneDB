@@ -13,7 +13,7 @@ import Testing
   }
 #endif
 
-/// The folder SwiftPM built into, holding SwiftSQLite.swiftmodule and SQLiteCrashChild: at or above the test runner, or at
+/// The folder SwiftPM built into, holding SQLite.swiftmodule and SQLiteCrashChild: at or above the test runner, or at
 /// or above the test bundle (on macOS the runner is the xctest host, which lives in the toolchain).
 func productsFolder() throws -> URL {
   let fileManager = FileManager.default
@@ -21,7 +21,7 @@ func productsFolder() throws -> URL {
   for start in starts {
     var folder = start
     for _ in 0..<3 {
-      if fileManager.fileExists(atPath: folder.appending(path: "SwiftSQLite.swiftmodule").path) {
+      if fileManager.fileExists(atPath: folder.appending(path: "SQLite.swiftmodule").path) {
         return folder
       }
       folder.deleteLastPathComponent()
@@ -30,7 +30,7 @@ func productsFolder() throws -> URL {
   throw CocoaError(
     .fileNoSuchFile,
     userInfo: [
-      NSFilePathErrorKey: "SwiftSQLite.swiftmodule at or above the test runner or the test bundle"
+      NSFilePathErrorKey: "SQLite.swiftmodule at or above the test runner or the test bundle"
     ])
 }
 
@@ -40,7 +40,7 @@ private final class Anchor {}
   /// Compiles `body` (the statements of an async function given `db: SQLiteDatabase`) to SIL against the built module.
   func compile(_ body: String, in folder: URL) throws -> Compiled {
     let source = """
-      import SwiftSQLite
+      import SQLite
 
       func plant(_ db: SQLiteDatabase) async throws {
       \(body)
@@ -56,7 +56,7 @@ private final class Anchor {}
       "swiftc", "-emit-sil", "-o", "/dev/null", "-swift-version", "6", "-I",
       try productsFolder().path,
       "-Xcc",
-      "-fmodule-map-file=\(packageRoot.appending(path: "Sources/CSwiftSQLite/include/module.modulemap").path)",
+      "-fmodule-map-file=\(packageRoot.appending(path: "Sources/CSQLite/include/module.modulemap").path)",
       file.path,
     ]
     process.standardOutput = try FileHandle(forWritingTo: log)

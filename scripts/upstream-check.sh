@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# What upstream knows of the SQLite this package carries: the version vendored (Tests/SwiftSQLiteTests/Pinned.swift, or
+# What upstream knows of the SQLite this package carries: the version vendored (Tests/SQLiteTests/Pinned.swift, or
 # the version given), the newest release (sqlite.org's download page, its PRODUCT line), and the vulnerabilities OSV
 # knows for that release: OSV is asked for the commit of the tag version-<x.y.z> in SQLite's official git mirror
 # (github.com/sqlite/sqlite), whose affected ranges SQLite's CVE records carry (for 3.43.0 it lists CVE-2023-7104). Exit 0
@@ -10,7 +10,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 mirror=https://github.com/sqlite/sqlite
 
-version=${1:-$(sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' Tests/SwiftSQLiteTests/Pinned.swift)}
+version=${1:-$(sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' Tests/SQLiteTests/Pinned.swift)}
 newest=$(curl -sS -m 60 https://sqlite.org/download.html 2>/dev/null |
   sed -n 's/^PRODUCT,\([0-9.]*\),[0-9]*\/sqlite-amalgamation-[0-9]*\.zip,.*/\1/p' | head -n 1)
 commit=$(timeout 120 git ls-remote --tags --refs "$mirror" "version-$version" 2>/dev/null | cut -f 1)

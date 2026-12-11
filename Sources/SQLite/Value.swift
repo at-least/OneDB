@@ -129,7 +129,7 @@ extension Date: SQLiteConvertible {
 }
 
 /// GRDB's stored form of a Date, in integer arithmetic (the proleptic Gregorian calendar, which GRDB's agrees with
-/// from 1583 on): the goldens Tests/SwiftSQLiteTests/Goldens/grdb-dates.tsv are GRDB 7.12.1's own text and read-back.
+/// from 1583 on): the goldens Tests/SQLiteTests/Goldens/grdb-dates.tsv are GRDB 7.12.1's own text and read-back.
 enum StoredTime {
   /// Milliseconds since 1970 of 1601-01-01 00:00:00.000 and 9999-12-31 23:59:59.999.
   static let first: Int64 = -11_644_473_600_000

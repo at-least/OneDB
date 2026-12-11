@@ -5,7 +5,7 @@ import Foundation
 import Synchronization
 import Testing
 
-@testable import SwiftSQLite
+@testable import SQLite
 
 @Suite(.timeLimit(.minutes(1))) struct TransactionTests {
   /// The trial's hazard: with an actor alone a second write began inside the first and an insert reported done was

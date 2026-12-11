@@ -29,7 +29,7 @@ run() {
   echo "$step: ok in $((SECONDS - start))s"
 }
 
-run format 2m "${format[@]}" lint --strict --parallel --recursive Package.swift Sources/SwiftSQLite \
+run format 2m "${format[@]}" lint --strict --parallel --recursive Package.swift Sources/SQLite \
   Sources/SQLiteCrashChild Tests
 run names 1m scripts/names-check.sh .
 run build 15m swift build --build-tests

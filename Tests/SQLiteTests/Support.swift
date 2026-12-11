@@ -3,7 +3,7 @@ import Dispatch
 import Foundation
 import Synchronization
 
-@testable import SwiftSQLite
+@testable import SQLite
 
 /// The package's root, from this file's path.
 let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

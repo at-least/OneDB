@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-@testable import SwiftSQLite
+@testable import SQLite
 
 @Suite(.timeLimit(.minutes(1))) struct StatementTests {
   /// SQLite's own prepare runs the first of two statements and says nothing of the second.

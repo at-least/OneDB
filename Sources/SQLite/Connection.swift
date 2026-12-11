@@ -2,7 +2,7 @@
 // statement stays prepared after its call, found again by its text, up to `Connection.keptLimit` of them, the one
 // used longest ago dropped first: a statement run many times is parsed once, and what is kept cannot grow with the
 // number of distinct texts a program runs.
-import CSwiftSQLite
+import CSQLite
 import Foundation
 
 /// Lets transaction control and connection settings through only while the package itself runs them; a body's

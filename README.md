@@ -9,9 +9,9 @@ in WAL mode, owned by the package and never handed out. It carries its own SQLit
 ## Use
 
 ```swift
-.package(url: "git@github.com:newlix/swift-sqlite.git", exact: "0.1.0")   // product "SwiftSQLite"
+.package(url: "git@github.com:newlix/swift-sqlite.git", branch: "main")   // product "SQLite"; tag 0.1.0 still names it "SwiftSQLite"
 
-import SwiftSQLite
+import SQLite
 
 let db = try SQLiteDatabase(path: "/srv/db/app.db")
 

@@ -1,10 +1,10 @@
 // The file is an ordinary SQLite file: another library's connection may have made it and left it out of WAL, and
 // another connection reads it while this package holds it open.
-import CSwiftSQLite
+import CSQLite
 import Foundation
 import Testing
 
-@testable import SwiftSQLite
+@testable import SQLite
 
 /// Runs `sql` on a connection of the test's own, opened with `flags` and closed after; the first column of its rows.
 func elsewhere(_ path: String, _ flags: Int32, _ sql: String) throws -> [String] {

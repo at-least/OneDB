@@ -1,7 +1,7 @@
 // A process killed inside a write leaves the file whole: its committed row is there, its half transaction is not.
 import Dispatch
 import Foundation
-import SwiftSQLite
+import SQLite
 import Testing
 
 #if canImport(Glibc)

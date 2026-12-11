@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Vendors the SQLite release sqlite.org's download page offers (the newest: the page lists no other) into
-# Sources/CSwiftSQLite: the amalgamation's sqlite3.c and sqlite3.h, untouched. The zip's SHA3-256 must equal the one the
+# Sources/CSQLite: the amalgamation's sqlite3.c and sqlite3.h, untouched. The zip's SHA3-256 must equal the one the
 # page prints beside it; its sha256 is recorded too. Written here: the sources, NOTICE's SQLite section (version, release
 # date from changes.html, the zip's URL, size and both hashes, the day it was taken) and the version and source id the
-# tests pin (Tests/SwiftSQLiteTests/Pinned.swift). Needs curl, unzip, openssl (3.x, for sha3-256).
+# tests pin (Tests/SQLiteTests/Pinned.swift). Needs curl, unzip, openssl (3.x, for sha3-256).
 #   scripts/update-sqlite.sh
 # Then run the gate: `PRAGMA compile_options` and the version tests say what the new release changed.
 set -euo pipefail
@@ -33,11 +33,11 @@ released=$(curl -sS -m 60 https://sqlite.org/changes.html |
   sed -n "s|.*<h3>\([0-9-]*\) (${version//./\\.})</h3>.*|\1|p" | head -n 1)
 [ -n "$released" ] || { echo "changes.html names no release date for $version" >&2; exit 1; }
 
-c=$root/Sources/CSwiftSQLite
+c=$root/Sources/CSQLite
 cp "$from/sqlite3.c" "$c/sqlite3.c"
 cp "$from/sqlite3.h" "$c/include/sqlite3.h"
 
-cat >"$root/Tests/SwiftSQLiteTests/Pinned.swift" <<EOF
+cat >"$root/Tests/SQLiteTests/Pinned.swift" <<EOF
 // Written by scripts/update-sqlite.sh: the SQLite release vendored, as its sqlite3.h names it.
 let pinnedVersion = "$version"
 let pinnedSourceID =
@@ -49,7 +49,7 @@ notice=$root/NOTICE
 {
   echo "swift-sqlite carries SQLite $version (https://sqlite.org), released $released, source id"
   echo "$source_id."
-  echo "Sources/CSwiftSQLite/sqlite3.c and Sources/CSwiftSQLite/include/sqlite3.h are the amalgamation's, untouched:"
+  echo "Sources/CSQLite/sqlite3.c and Sources/CSQLite/include/sqlite3.h are the amalgamation's, untouched:"
   echo "  $url ($size bytes)"
   echo "  SHA3-256 $sha3 (as sqlite.org's download page prints it)"
   echo "  SHA-256  $sha256"
