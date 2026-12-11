@@ -29,7 +29,7 @@ run() {
 }
 
 run format 2m "${format[@]}" lint --strict --parallel --recursive Package.swift Sources/SwiftSQLite \
-  Sources/SQLiteCrashChild Tests
+  Sources/SwiftSQLiteCheck Sources/SQLiteCrashChild Tests
 run names 1m scripts/names-check.sh .
 run build 15m swift build --build-tests
 run test 5m bash -c 'out=$(swift test --skip-build 2>&1); status=$?; echo "$out"

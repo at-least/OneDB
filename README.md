@@ -69,6 +69,32 @@ let names: [String] = try await db.read { tx in
 
 The file is an ordinary SQLite file: the `sqlite3` program and other libraries read it while it is open here.
 
+## Check every statement against your schema
+
+The product `SwiftSQLiteCheck` gives what Rust's sqlx and Go's sqlc give at build time, as one test of your own: it
+reads your Swift sources, takes every SQL literal given to `execute`, `insert`, `rows` or `row`, and has SQLite prepare
+it against a database your own migrator just made, running none of them.
+
+```swift
+// in a test target that depends on the product "SwiftSQLiteCheck"
+@Test func everyStatementPreparesAgainstTheSchema() async throws {
+  let path = try await freshlyMigratedDatabase()          // your migrator, a file of the test's own
+  let report = try await checkSQLStatements(
+    inSwiftSourcesUnder: [storeSourcesFolder], againstDatabaseAt: path)
+  #expect(report.findings.isEmpty, "\(report)")
+  #expect(report.unchecked.isEmpty, "\(report)")         // or the count you accept
+}
+```
+
+A finding names the file, the line and the column, and says what SQLite said: a syntax error, a table or column the
+schema lacks, a double-quoted string, two statements in one call, a `?` written by hand, `execute` given a statement
+that returns rows. It reaches statements no test runs.
+
+What it cannot prepare from the text it lists instead, with the reason: a statement whose table name or whose part
+is known only when the program runs. A part held in a `SQL` constant, or returned by a function made of one literal,
+is followed. It does not compare a column's type with the Swift type read from it: that is refused when the row is
+read. Only this product needs swift-syntax; `SwiftSQLite` depends on nothing.
+
 ## Update SQLite
 
 `scripts/update-sqlite.sh` takes the release sqlite.org's download page offers, checks the zip's SHA3-256 against the

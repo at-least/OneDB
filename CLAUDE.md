@@ -11,6 +11,10 @@
   (SQL.swift has one).
 - A test that holds a body with a latch runs under its suite's time limit, so a deadlock fails in a minute.
 
+- SwiftSQLiteCheck reads sources by their syntax alone: a new way to write a statement (an interpolation label, a new
+  method that takes `SQL`) is added to StatementCheck.swift and its fixture in the same change, or the check passes it
+  over without a word.
+
 ## On macOS
 
 The mini's session runs the same gate (arm64), and builds for iOS: `xcodebuild -scheme <scheme> -destination

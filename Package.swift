@@ -11,7 +11,13 @@ let package = Package(
   name: "swift-sqlite",
   // as muse's app and server: macOS 26 and iOS 26
   platforms: [.macOS("26.0"), .iOS("26.0")],
-  products: [.library(name: "SwiftSQLite", targets: ["SwiftSQLite"])],
+  products: [
+    .library(name: "SwiftSQLite", targets: ["SwiftSQLite"]),
+    // for a user's tests: every SQL literal of its sources prepared against its schema
+    .library(name: "SwiftSQLiteCheck", targets: ["SwiftSQLiteCheck"]),
+  ],
+  // swift-syntax is built only by a target that uses SwiftSQLiteCheck: SwiftSQLite depends on nothing
+  dependencies: [.package(url: "https://github.com/swiftlang/swift-syntax.git", from: "604.0.0")],
   targets: [
     // why each define is set is beside it; the test `compileOptionsAreTheStatedList` pins what SQLite reports of them
     .target(
@@ -37,6 +43,15 @@ let package = Package(
         .define("NDEBUG", .when(configuration: .release)),
       ]),
     .target(name: "SwiftSQLite", dependencies: ["CSwiftSQLite"], swiftSettings: strict),
+    .target(
+      name: "SwiftSQLiteCheck",
+      dependencies: [
+        "SwiftSQLite", .product(name: "SwiftSyntax", package: "swift-syntax"),
+        .product(name: "SwiftParser", package: "swift-syntax"),
+      ], swiftSettings: strict),
+    .testTarget(
+      name: "SwiftSQLiteCheckTests", dependencies: ["SwiftSQLiteCheck", "SwiftSQLite"],
+      swiftSettings: strict),
     // a child the crash test starts and kills mid-transaction
     .executableTarget(
       name: "SQLiteCrashChild", dependencies: ["SwiftSQLite"], swiftSettings: strict),
