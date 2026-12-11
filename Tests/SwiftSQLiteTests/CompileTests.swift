@@ -1,0 +1,121 @@
+// What the compiler refuses: an await inside a body (so no write or read nested in a write), and the transaction
+// value leaving its body. Each planted file is compiled as a user of the built module would, to SIL, where Swift's
+// region isolation runs (a typecheck alone would pass the escapes), beside a control the same command builds.
+import Foundation
+import Testing
+
+/// What swiftc said of one planted file.
+struct Compiled {
+  let exit: Int32
+  let diagnostics: String
+}
+
+/// The folder holding the built SwiftSQLite.swiftmodule, at or above the test runner's.
+func productsFolder() throws -> URL {
+  var folder = try #require(Bundle.main.executableURL).deletingLastPathComponent()
+  for _ in 0..<5 {
+    if FileManager.default.fileExists(
+      atPath: folder.appending(path: "SwiftSQLite.swiftmodule").path)
+    {
+      return folder
+    }
+    folder = folder.deletingLastPathComponent()
+  }
+  throw CocoaError(
+    .fileNoSuchFile,
+    userInfo: [NSFilePathErrorKey: "SwiftSQLite.swiftmodule beside the test runner"])
+}
+
+/// Compiles `body` (the statements of an async function given `db: SQLiteDatabase`) to SIL against the built module.
+func compile(_ body: String, in folder: URL) throws -> Compiled {
+  let source = """
+    import SwiftSQLite
+
+    func plant(_ db: SQLiteDatabase) async throws {
+    \(body)
+    }
+    """
+  let file = folder.appending(path: "plant-\(UUID().uuidString).swift")
+  try Data(source.utf8).write(to: file)
+  let log = folder.appending(path: "diagnostics-\(UUID().uuidString)")
+  try Data().write(to: log)
+  let process = Process()
+  process.executableURL = URL(filePath: "/usr/bin/env")
+  process.arguments = [
+    "swiftc", "-emit-sil", "-o", "/dev/null", "-swift-version", "6", "-I",
+    try productsFolder().path,
+    "-Xcc",
+    "-fmodule-map-file=\(packageRoot.appending(path: "Sources/CSwiftSQLite/include/module.modulemap").path)",
+    file.path,
+  ]
+  process.standardOutput = try FileHandle(forWritingTo: log)
+  process.standardError = try FileHandle(forWritingTo: log)
+  try process.run()
+  process.waitUntilExit()
+  return Compiled(
+    exit: process.terminationStatus, diagnostics: try String(contentsOf: log, encoding: .utf8))
+}
+
+@Suite struct CompileTests {
+  /// Each plant with the words the refusal must hold; the control is every plant's body without its fault.
+  static let plants: [(name: String, body: String, refusal: String)] = [
+    (
+      "an await in a write",
+      "_ = try await db.write { tx in await Task.yield(); try tx.execute(\"DELETE FROM t\"); return 1 }",
+      "to parameter expecting synchronous function type"
+    ),
+    (
+      "a write inside a write",
+      "_ = try await db.write { tx in try await db.write { inner in try inner.execute(\"DELETE FROM t\") } }",
+      "to parameter expecting synchronous function type"
+    ),
+    (
+      "a read inside a write",
+      "_ = try await db.write { tx in try await db.read { r in try r.rows(\"SELECT 1 AS x\") } }",
+      "to parameter expecting synchronous function type"
+    ),
+    (
+      "an await in a read",
+      "_ = try await db.read { tx in await Task.yield(); return try tx.rows(\"SELECT 1 AS x\").count }",
+      "to parameter expecting synchronous function type"
+    ),
+    (
+      "the transaction captured by a Task",
+      "_ = try await db.write { tx in Task { try tx.execute(\"DELETE FROM t\") }; return 1 }",
+      "risks causing data races"
+    ),
+    (
+      "the transaction captured by a detached Task",
+      "_ = try await db.read { tx in Task.detached { _ = try tx.rows(\"SELECT 1 AS x\") }; return 1 }",
+      "risks causing data races"
+    ),
+    (
+      "the transaction kept in a variable outside",
+      "var kept: SQLiteWriteTx?\n_ = try await db.write { tx in kept = tx }\n_ = kept",
+      "mutation of captured var 'kept' in concurrently-executing code"
+    ),
+    (
+      "the transaction returned",
+      "let tx = try await db.write { tx in tx }\n_ = tx",
+      "Sendable"
+    ),
+  ]
+
+  @Test(arguments: plants.map(\.name)) func aPlantedMistakeDoesNotBuild(_ name: String) async throws
+  {
+    let plant = try #require(Self.plants.first { $0.name == name })
+    try await withScratch { folder in
+      let control = try compile(
+        """
+        _ = try await db.write { tx in try tx.execute("DELETE FROM t"); return 1 }
+        _ = try await db.read { tx in try tx.rows("SELECT 1 AS x").count }
+        """, in: folder)
+      #expect(control.exit == 0, "the control did not build: \(control.diagnostics)")
+      let planted = try compile(plant.body, in: folder)
+      #expect(planted.exit != 0, "\(name) built")
+      #expect(
+        planted.diagnostics.contains(plant.refusal),
+        "refused for another reason: \(planted.diagnostics)")
+    }
+  }
+}

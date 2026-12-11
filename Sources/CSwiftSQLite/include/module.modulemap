@@ -1,0 +1,4 @@
+module CSwiftSQLite {
+  header "sqlite3.h"
+  export *
+}
