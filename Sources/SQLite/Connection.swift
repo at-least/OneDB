@@ -133,6 +133,11 @@ final class Connection: @unchecked Sendable {
     do throws(SQLiteError) {
       if writer {
         let mode = try pragma("PRAGMA journal_mode = WAL")
+        // SQLite opens a file it may not write for reading alone, and says so only at the first write
+        guard sqlite3_db_readonly(handle, "main") == 0 else {
+          throw Self.refusedToOpen(
+            path, saying: "this process may read the file but not write it: make the file writable")
+        }
         guard mode == "wal" else {
           throw Self.refusedToOpen(
             path,

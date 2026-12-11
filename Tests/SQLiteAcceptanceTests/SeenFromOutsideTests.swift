@@ -162,6 +162,34 @@ extension StatementTests {
 }
 
 extension FileTests {
+  /// SQLite would open it for reading and refuse only the first write.
+  @Test func aFileThisProcessMayNotWriteIsRefusedWhenOpened() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "kept.db").path
+      do {
+        let db = try SQLiteDatabase(path: path)
+        try await db.write { tx in try tx.execute("CREATE TABLE \"a\" (\"b\" INTEGER) STRICT") }
+        // the log goes into the file, and the file is left alone
+        try await db.vacuum()
+      }
+      try await until { !openPaths().contains { $0.hasPrefix(path) } }
+      for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+        try FileManager.default.setAttributes(
+          [.posixPermissions: 0o444], ofItemAtPath: folder.appending(path: name).path)
+      }
+      let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      guard case .cannotOpen(path, let failure) = refused else {
+        Issue.record(
+          "opening a read-only file threw \(String(describing: refused)), want cannotOpen")
+        return
+      }
+      #expect(
+        failure.message == "this process may read the file but not write it: make the file writable"
+      )
+      #expect(openPaths().filter { $0.hasPrefix(path) } == [])
+    }
+  }
+
   @Test func aFileThatIsNoDatabaseIsRefusedWithItsPathAndSQLitesCode() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "notes.db").path
