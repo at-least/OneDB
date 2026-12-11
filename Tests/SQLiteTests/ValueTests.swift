@@ -14,20 +14,14 @@ let timeTable: SQL = """
   /// Every line of the goldens, made by GRDB 7.12.1: a Date's bits,
   /// GRDB's text for it, and the bits of the Date GRDB reads back from that text.
   @Test func aDateIsWrittenAndReadAsGRDBDoes() throws {
-    let url = try #require(
-      Bundle.module.url(forResource: "Goldens/grdb-dates", withExtension: "tsv"))
-    let lines = try String(contentsOf: url, encoding: .utf8).split(separator: "\n")
-    #expect(lines.count == 9009)
+    let goldens = try goldenDates()
+    #expect(goldens.count == 9009)
     var written = 0
     var read = 0
-    for line in lines {
-      let fields = line.split(separator: "\t").map(String.init)
-      let date = Date(
-        timeIntervalSinceReferenceDate: Double(
-          bitPattern: try #require(UInt64(fields[0], radix: 16))))
-      if try date.sqliteValue != .text(fields[1]) { written += 1 }
-      let back = Date(sqliteValue: .text(fields[1]))?.timeIntervalSinceReferenceDate.bitPattern
-      if back != UInt64(fields[2], radix: 16) { read += 1 }
+    for golden in goldens {
+      if try golden.date.sqliteValue != .text(golden.text) { written += 1 }
+      let back = Date(sqliteValue: .text(golden.text))?.timeIntervalSinceReferenceDate.bitPattern
+      if back != golden.readBack { read += 1 }
     }
     #expect(written == 0, "Dates written otherwise than GRDB")
     #expect(read == 0, "texts read back otherwise than GRDB")

@@ -146,3 +146,26 @@ public func children(_ db: SQLiteDatabase) async throws -> [Int64] {
     try tx.rows("SELECT \"id\" FROM \"children\" ORDER BY \"id\"").map { try $0["id"] }
   }
 }
+
+/// One line of GRDB's dates: an instant's bits, the text GRDB stores for it, and the bits GRDB reads back from that text.
+public struct GoldenDate: Sendable {
+  public let date: Date
+  public let text: String
+  public let readBack: UInt64
+}
+
+/// The 9009 instants in Goldens/grdb-dates.tsv, written by GRDB.
+public func goldenDates() throws -> [GoldenDate] {
+  guard let url = Bundle.module.url(forResource: "Goldens/grdb-dates", withExtension: "tsv") else {
+    throw CocoaError(.fileNoSuchFile)
+  }
+  return try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map { line in
+    let fields = line.split(separator: "\t").map(String.init)
+    guard fields.count == 3, let bits = UInt64(fields[0], radix: 16),
+      let back = UInt64(fields[2], radix: 16)
+    else { throw CocoaError(.fileReadCorruptFile) }
+    return GoldenDate(
+      date: Date(timeIntervalSinceReferenceDate: Double(bitPattern: bits)), text: fields[1],
+      readBack: back)
+  }
+}

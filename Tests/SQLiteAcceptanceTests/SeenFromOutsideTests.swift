@@ -1,0 +1,172 @@
+// Behaviors a caller sees that the unit tests held through an internal alone: each here goes in and out through the
+// public API, so a change of the design behind it leaves the test standing.
+import Foundation
+import SQLite
+import TestSupport
+import Testing
+
+extension ValueTests {
+  /// The stored form is what another program reading the file sees: text, to the millisecond, UTC, a space between
+  /// the day and the time.
+  @Test func aDateIsStoredAsTextToTheMillisecondAndReadsBackAsThatInstant() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"times\" (\"at\" TEXT NOT NULL) STRICT")
+      }
+      let cases: [(seconds: Double, text: String)] = [
+        (0, "2001-01-01 00:00:00.000"),
+        (-12_622_780_800, "1601-01-01 00:00:00.000"),
+        (86_400 * 31 + 3_723.25, "2001-02-01 01:02:03.250"),
+        (0.000_4, "2001-01-01 00:00:00.000"),
+        (0.000_6, "2001-01-01 00:00:00.001"),
+      ]
+      for (seconds, text) in cases {
+        let date = Date(timeIntervalSinceReferenceDate: seconds)
+        let row = try #require(
+          try await db.write { tx in
+            try tx.execute("DELETE FROM \"times\"")
+            return try tx.row("INSERT INTO \"times\" (\"at\") VALUES (\(date)) RETURNING \"at\"")
+          })
+        #expect(try row["at"] as String == text)
+        let back: Date = try row["at"]
+        #expect(
+          abs(back.timeIntervalSinceReferenceDate - seconds) < 0.000_6,
+          "\(text) read back as \(back)")
+      }
+    }
+  }
+
+  /// A file GRDB wrote and a file this package wrote hold the same text for an instant, and each reads the other's
+  /// back to the same bits.
+  @Test func everyGoldenInstantIsStoredAndReadBackAsGRDBDoes() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let goldens = try goldenDates()
+      #expect(goldens.count == 9009)
+      let wrong = try await db.read { tx in
+        var written = 0
+        var read = 0
+        for golden in goldens {
+          let stored: String? = try tx.row("SELECT \(golden.date) AS \"at\"")?["at"]
+          if stored != golden.text { written += 1 }
+          let back: Date? = try tx.row("SELECT \(golden.text) AS \"at\"")?["at"]
+          if back?.timeIntervalSinceReferenceDate.bitPattern != golden.readBack { read += 1 }
+        }
+        return [written, read]
+      }
+      #expect(wrong == [0, 0], "instants stored, and texts read back, otherwise than GRDB")
+    }
+  }
+
+  @Test func aTextThatIsNoStoredTimeDoesNotReadAsADate() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      for text in ["2001-02-30 00:00:00.000", "2001-01-01T00:00:00.000", "2001-01-01 00:00:00"] {
+        let row = try #require(try await db.read { tx in try tx.row("SELECT \(text) AS \"at\"") })
+        let refused = #expect(throws: SQLiteError.self, "\(text) read as a Date") {
+          _ = try row["at"] as Date
+        }
+        if case .mismatch = refused {} else { Issue.record("\(String(describing: refused))") }
+      }
+    }
+  }
+}
+
+extension TransactionTests {
+  @Test func aRebuildThatLeavesARowReferringToNothingNamesTheRowAndCommitsNothing() async throws {
+    try await withScratch { folder in
+      let db = try await family(folder)
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: false) }
+      }
+      guard case .foreignKeyViolations(let left) = refused else {
+        Issue.record("\(String(describing: refused))")
+        return
+      }
+      #expect(left.map(\.table) == ["children"])
+      #expect(left.map(\.rowID) == [10])
+      #expect(left.map(\.parent) == ["parents"])
+      #expect(try await children(db) == [10])
+      let columns = try await db.read { tx in
+        try tx.rows("SELECT \"name\" FROM pragma_table_info('parents')").map {
+          try $0["name"] as String
+        }
+      }
+      #expect(columns == ["id"], "the rebuild was rolled back whole")
+    }
+  }
+}
+
+extension StatementTests {
+  @Test(arguments: [
+    "PRAGMA query_only = ON", "PRAGMA foreign_keys = OFF", "PRAGMA journal_mode = DELETE",
+    "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA busy_timeout = 0", "PRAGMA wal_checkpoint(TRUNCATE)",
+    "PRAGMA temp.user_version = 4", "ATTACH DATABASE 'other.db' AS \"other\"",
+    "CREATE TEMP TABLE \"mine\" (\"x\" INTEGER)", "CREATE TABLE temp.\"mine\" (\"x\" INTEGER)",
+    "CREATE TEMP VIEW \"mine\" AS SELECT 1 AS \"x\"",
+    "CREATE TEMP TRIGGER \"mine\" AFTER INSERT ON \"t\" BEGIN DELETE FROM \"t\"; END",
+    "DETACH DATABASE \"main\"",
+  ])
+  func aStatementThatWouldChangeTheConnectionIsRefusedAndChangesNothing(_ setting: String)
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      await #expect(throws: SQLiteError.connectionSetting(sql: setting)) {
+        try await db.write { tx in try tx.execute(SQL(trusted: setting)) }
+      }
+      // behind another statement it is parsed too, and may not act there
+      let behind = "SELECT 1 AS \"x\"; " + setting
+      await #expect(throws: SQLiteError.severalStatements(sql: behind)) {
+        _ = try await db.write { tx in try tx.rows(SQL(trusted: behind)) }
+      }
+      // what it would have changed is as it was, for the writer's next body
+      let after = try await db.write { tx in
+        let keys: Int64? = try tx.row("PRAGMA foreign_keys")?["foreign_keys"]
+        let locking: String? = try tx.row("PRAGMA locking_mode")?["locking_mode"]
+        let timeout: Int64? = try tx.row("PRAGMA busy_timeout")?["timeout"]
+        let journal: String? = try tx.row("PRAGMA journal_mode")?["journal_mode"]
+        let readOnly: Int64? = try tx.row("PRAGMA query_only")?["query_only"]
+        let attached = try tx.rows("PRAGMA database_list").map { try $0["name"] as String }
+        let temporary = try tx.rows("SELECT \"name\" FROM sqlite_temp_schema").count
+        let version: Int64? = try tx.row("PRAGMA temp.user_version")?["user_version"]
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        return
+          "\(keys ?? -1) \(locking ?? "") \(timeout ?? -1) \(journal ?? "") \(readOnly ?? -1) \(attached) \(temporary) \(version ?? -1)"
+      }
+      // reading sqlite_temp_schema is what lists "temp"
+      #expect(after == "1 normal 10000 wal 0 [\"main\", \"temp\"] 0 0")
+    }
+  }
+}
+
+extension StatementTests {
+  @Test func nothingOfARefusedCallsSecondStatementActsNotEvenWhatABodyMaySet() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let deferred: Int64? = try await db.write { tx in
+        let behind: SQL = "SELECT 1 AS \"x\"; PRAGMA defer_foreign_keys = ON"
+        #expect(throws: SQLiteError.severalStatements(sql: behind.text)) { _ = try tx.rows(behind) }
+        return try tx.row("PRAGMA defer_foreign_keys")?["defer_foreign_keys"]
+      }
+      #expect(deferred == 0)
+    }
+  }
+}
+
+extension FileTests {
+  @Test func aFileThatIsNoDatabaseIsRefusedWithItsPathAndSQLitesCode() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "notes.db").path
+      #expect(
+        FileManager.default.createFile(atPath: path, contents: Data(repeating: 0x21, count: 300)))
+      let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      guard case .cannotOpen(path, let failure) = refused else {
+        Issue.record("\(String(describing: refused))")
+        return
+      }
+      #expect(failure.code == 26, "SQLITE_NOTADB")
+    }
+  }
+}

@@ -42,6 +42,7 @@ let package = Package(
     // what both test targets share, through the public API alone
     .target(
       name: "TestSupport", dependencies: ["SQLite"], path: "Tests/TestSupport",
+      resources: [.copy("Goldens")],
       swiftSettings: strict),
     // acceptance: in and out through the public API alone (`import SQLite`, so the compiler refuses an internal)
     .testTarget(
@@ -50,7 +51,6 @@ let package = Package(
     // unit: what needs an internal (`@testable import SQLite`) or SQLite's C API
     .testTarget(
       name: "SQLiteTests", dependencies: ["SQLite", "CSQLite", "TestSupport"],
-      resources: [.copy("Goldens")],
       swiftSettings: strict),
   ]
 )
