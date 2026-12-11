@@ -40,6 +40,21 @@ public struct SQLStatementReport: Sendable, CustomStringConvertible {
   }
 }
 
+/// The Swift files under each of `folders`, in name order. Apart from the caller, which is asynchronous: on Apple's
+/// SDKs the directory walker may not be made from an async context.
+private func swiftFiles(under folders: [String]) throws -> [String] {
+  var files: [String] = []
+  for folder in folders {
+    guard let walker = FileManager.default.enumerator(atPath: folder) else {
+      throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: folder])
+    }
+    for case let name as String in walker where name.hasSuffix(".swift") {
+      files.append(folder + "/" + name)
+    }
+  }
+  return files.sorted()
+}
+
 /// Prepares every SQL statement written in the Swift files under `folders` against the database file at `path` (a file
 /// the program's own migrator just made), running none of them. A statement is a string literal given to `execute`,
 /// `insert`, `rows` or `row`, or a `SQL` constant or a function returning `SQL` given to one of them by name. Each
@@ -51,18 +66,9 @@ public func checkSQLStatements(
 )
   async throws -> SQLStatementReport
 {
-  var files: [String] = []
-  for folder in folders {
-    guard let walker = FileManager.default.enumerator(atPath: folder) else {
-      throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: folder])
-    }
-    for case let name as String in walker where name.hasSuffix(".swift") {
-      files.append(folder + "/" + name)
-    }
-  }
   var parts: [String: [Literal]] = [:]
   var calls: [Call] = []
-  for file in files.sorted() {
+  for file in try swiftFiles(under: folders) {
     let tree = Parser.parse(source: try String(contentsOfFile: file, encoding: .utf8))
     let collector = Collector(file: file, tree: tree)
     collector.walk(tree)
