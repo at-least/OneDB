@@ -73,22 +73,22 @@ private final class Anchor {}
       (
         "an await in a write",
         "_ = try await db.write { tx in await Task.yield(); try tx.execute(\"DELETE FROM t\"); return 1 }",
-        "to parameter expecting synchronous function type"
+        "a body is synchronous: inside it read and write with the tx it was given"
       ),
       (
         "a write inside a write",
         "_ = try await db.write { tx in try await db.write { inner in try inner.execute(\"DELETE FROM t\") } }",
-        "to parameter expecting synchronous function type"
+        "a body is synchronous: inside it read and write with the tx it was given"
       ),
       (
         "a read inside a write",
         "_ = try await db.write { tx in try await db.read { r in try r.rows(\"SELECT 1 AS x\") } }",
-        "to parameter expecting synchronous function type"
+        "a body is synchronous: inside it read and write with the tx it was given"
       ),
       (
         "an await in a read",
         "_ = try await db.read { tx in await Task.yield(); return try tx.rows(\"SELECT 1 AS x\").count }",
-        "to parameter expecting synchronous function type"
+        "a body is synchronous: inside it read and write with the tx it was given"
       ),
       (
         "the transaction captured by a Task",
@@ -113,7 +113,27 @@ private final class Anchor {}
       (
         "a String given as SQL",
         "let sql = \"DELETE FROM t\" + String(1)\n_ = try await db.write { tx in try tx.execute(sql) }",
-        "cannot convert value of type 'String' to expected argument type 'SQL'"
+        "SQL is a string literal at the call, each value written in it as \\(value)"
+      ),
+      (
+        "a String given to rows",
+        "let sql = \"SELECT 1 AS x\" + String(1)\n_ = try await db.read { tx in try tx.rows(sql) }",
+        "SQL is a string literal at the call, each value written in it as \\(value)"
+      ),
+      (
+        "a String given to row",
+        "let sql = \"SELECT 1 AS x\" + String(1)\n_ = try await db.read { tx in try tx.row(sql) }",
+        "SQL is a string literal at the call, each value written in it as \\(value)"
+      ),
+      (
+        "an await in a write without foreign keys",
+        "_ = try await db.writeWithoutForeignKeys { tx in await Task.yield(); return 1 }",
+        "a body is synchronous: inside it read and write with the tx it was given"
+      ),
+      (
+        "an Optional SQLiteValue interpolated",
+        "let v: SQLiteValue? = nil\n_ = try await db.read { tx in try tx.rows(\"SELECT \\(v) AS x\") }",
+        "SQLiteValue (whose .null is a NULL)"
       ),
       (
         "a value outside the closed set interpolated",
@@ -160,17 +180,26 @@ private final class Anchor {}
       ),
     ]
 
-    @Test(arguments: plants.map(\.name)) func aPlantedMistakeDoesNotBuild(_ name: String)
-      async throws
-    {
-      let plant = try #require(Self.plants.first { $0.name == name })
+    /// The plants' bodies without their faults: what refuses a plant is its fault, not the command.
+    @Test func theSameCommandBuildsWhatIsWrittenRight() async throws {
       try await withScratch { folder in
         let control = try compile(
           """
           _ = try await db.write { tx in try tx.execute("DELETE FROM t"); return 1 }
           _ = try await db.read { tx in try tx.rows("SELECT 1 AS x").count }
+          let kept: SQL = "SELECT 1 AS x"
+          let value: SQLiteValue = try await db.read { tx in try tx.rows(kept)[0]["x"] }
+          _ = try await db.writeWithoutForeignKeys { tx in try tx.row("SELECT \\(value) AS x") }
           """, in: folder)
         #expect(control.exit == 0, "the control did not build: \(control.diagnostics)")
+      }
+    }
+
+    @Test(arguments: plants.map(\.name)) func aPlantedMistakeDoesNotBuild(_ name: String)
+      async throws
+    {
+      let plant = try #require(Self.plants.first { $0.name == name })
+      try await withScratch { folder in
         let planted = try compile(plant.body, in: folder)
         #expect(planted.exit != 0, "\(name) built")
         #expect(

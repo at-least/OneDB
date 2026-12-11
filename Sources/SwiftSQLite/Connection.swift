@@ -95,15 +95,22 @@ final class Connection: @unchecked Sendable {
   var keptCount: Int { kept.count }
   func keeps(_ sql: String) -> Bool { kept[sql] != nil }
 
+  /// The package's own refusal to open `path`, before or beside SQLite's: SQLITE_MISUSE, the words its fix.
+  private static func refusedToOpen(_ path: String, _ words: String) -> SQLiteError {
+    .cannotOpen(
+      path: path,
+      SQLiteFailure(code: SQLITE_MISUSE, extendedCode: SQLITE_MISUSE, message: words, sql: ""))
+  }
+
   init(path: String, writer: Bool, busyTimeout: Duration) throws(SQLiteError) {
-    guard !path.isEmpty, path != ":memory:" else { throw .noFile(path: path) }
+    // `:memory:` and the empty path would give each connection a database of its own
+    guard !path.isEmpty, path != ":memory:" else {
+      throw Self.refusedToOpen(path, "the path names no file: give the path of a file on disk")
+    }
     // C would end the path at a NUL, and open the file named by what stands before it
     guard !path.utf8.contains(0) else {
-      throw .cannotOpen(
-        path: path,
-        SQLiteFailure(
-          code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
-          message: "the path holds a NUL character", sql: ""))
+      throw Self.refusedToOpen(
+        path, "the path holds a NUL character: give the path of a file on disk")
     }
     var opened: OpaquePointer?
     let flags =
@@ -126,7 +133,12 @@ final class Connection: @unchecked Sendable {
     do throws(SQLiteError) {
       if writer {
         let mode = try pragma("PRAGMA journal_mode = WAL")
-        guard mode == "wal" else { throw .notWAL(path: path, journalMode: mode) }
+        guard mode == "wal" else {
+          throw Self.refusedToOpen(
+            path,
+            "the file stays in journal mode \(mode) after asking for WAL: give a writable file on a local disk"
+          )
+        }
       }
       if !writer { try control("PRAGMA query_only = ON") }
     } catch {
@@ -404,7 +416,7 @@ final class Connection: @unchecked Sendable {
     if asWritten { return }
     for n in 1...max(values, 1)
     where n <= values && sqlite3_bind_parameter_index(statement, SQL.parameter(n)) == 0 {
-      throw .valueNotAParameter(sql: sql, value: n)
+      throw .valueNotAParameter(sql: sql, valueNumber: n)
     }
     throw .handParameter(sql: sql)
   }
@@ -422,13 +434,13 @@ final class Connection: @unchecked Sendable {
         value = try bind?.sqliteValue ?? .null
       } catch .dateOutOfRange(let date, _, _) {
         // the Date knows neither its statement nor its place in it
-        throw .dateOutOfRange(date, sql: sql, value: i + 1)
+        throw .dateOutOfRange(date, sql: sql, valueNumber: i + 1)
       }
       switch value {
       case .integer(let value): rc = sqlite3_bind_int64(statement, n, value)
       case .real(let value):
         // SQLite would store NULL in a NaN's place
-        guard !value.isNaN else { throw .notANumber(sql: sql, value: i + 1) }
+        guard !value.isNaN else { throw .notANumber(sql: sql, valueNumber: i + 1) }
         rc = sqlite3_bind_double(statement, n, value)
       case .text(let value):
         var text = value

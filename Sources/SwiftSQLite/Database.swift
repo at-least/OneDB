@@ -55,6 +55,19 @@ public final class SQLiteDatabase: Sendable {
     }
   }
 
+  /// A body that awaits. Without this, swiftc says only that an async function was passed where a synchronous one is
+  /// expected.
+  @available(
+    *, unavailable,
+    message:
+      "a body is synchronous: inside it read and write with the tx it was given (tx.rows, tx.row, tx.execute), and await before or after the call"
+  )
+  public func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) async throws -> T) async throws
+    -> T
+  {
+    fatalError("unavailable")
+  }
+
   /// A write for a migration that rebuilds a table others reference (create the new one, copy, DROP the old, RENAME):
   /// foreign keys are not enforced while `body` runs, so the DROP deletes no child row and runs no ON DELETE action.
   /// Before the commit every reference in the file is checked, and a row left referring to nothing throws
@@ -78,7 +91,7 @@ public final class SQLiteDatabase: Sendable {
   /// Reads go on beside it and it waits for none. The file has its new size once the log has been copied into it,
   /// which is done before this returns unless a read under way still needs the log: then at a later write. The log
   /// file beside it (`-wal`) is not made smaller, by this or by anything while the database is open: it keeps the
-  /// size of the largest write since, and goes when the database is let go.
+  /// size of the largest write since, and goes when the database is closed.
   public func vacuum() async throws {
     try await writer.perform { connection in
       try connection.control("VACUUM")
@@ -115,6 +128,19 @@ public final class SQLiteDatabase: Sendable {
     }
   }
 
+  /// A body that awaits. Without this, swiftc says only that an async function was passed where a synchronous one is
+  /// expected.
+  @available(
+    *, unavailable,
+    message:
+      "a body is synchronous: inside it read and write with the tx it was given (tx.rows, tx.row, tx.execute), and await before or after the call"
+  )
+  public func writeWithoutForeignKeys<T: Sendable>(
+    _ body: @Sendable (SQLiteWriteTx) async throws -> T
+  ) async throws -> T {
+    fatalError("unavailable")
+  }
+
   /// One snapshot, taken when `body` starts, on one of the reader connections: a write that commits while `body`
   /// runs is not seen by it. Reads run side by side, as many as the reader connections. Cancellation as `write`'s.
   public func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) throws -> T) async throws -> T {
@@ -134,6 +160,19 @@ public final class SQLiteDatabase: Sendable {
         throw error
       }
     }
+  }
+
+  /// A body that awaits. Without this, swiftc says only that an async function was passed where a synchronous one is
+  /// expected.
+  @available(
+    *, unavailable,
+    message:
+      "a body is synchronous: inside it read and write with the tx it was given (tx.rows, tx.row, tx.execute), and await before or after the call"
+  )
+  public func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) async throws -> T) async throws
+    -> T
+  {
+    fatalError("unavailable")
   }
 }
 
@@ -170,6 +209,24 @@ public class SQLiteReadTx {
       sql.text, sql.binds, pieces: sql.pieces, readOnly: !writes, atMostOne: true
     ).first
   }
+
+  /// A String is no statement. Without this, swiftc says only that a String is no SQL, and `SQL(trusted:)` is the
+  /// nearest thing that builds.
+  @available(
+    *, unavailable,
+    message:
+      "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
+  )
+  public func rows(_ sql: String) throws(SQLiteError) -> [SQLiteRow] { fatalError("unavailable") }
+
+  /// A String is no statement. Without this, swiftc says only that a String is no SQL, and `SQL(trusted:)` is the
+  /// nearest thing that builds.
+  @available(
+    *, unavailable,
+    message:
+      "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
+  )
+  public func row(_ sql: String) throws(SQLiteError) -> SQLiteRow? { fatalError("unavailable") }
 }
 
 /// A write's access to its transaction, given only to `write`'s body.
@@ -178,18 +235,28 @@ public final class SQLiteWriteTx: SQLiteReadTx {
 
   /// Runs one statement that returns no rows; the rows it changed itself (a trigger's and a cascade's not counted;
   /// 0 for a statement that is no INSERT, UPDATE or DELETE). The id of an inserted row is read with RETURNING,
-  /// through `row`: `try tx.row("INSERT … RETURNING \"id\"")?["id"]`, nil when the statement inserted none.
+  /// through `row`: `try tx.row("INSERT … RETURNING \"id\"")?["id"]`, nil when the statement inserted none (read
+  /// into an Optional, a column that is NULL is nil too).
   @discardableResult
   public func execute(_ sql: SQL) throws(SQLiteError) -> Int {
     try open(sql.text).execute(sql.text, sql.binds, pieces: sql.pieces)
   }
+
+  /// A String is no statement. Without this, swiftc says only that a String is no SQL, and `SQL(trusted:)` is the
+  /// nearest thing that builds.
+  @available(
+    *, unavailable,
+    message:
+      "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
+  )
+  public func execute(_ sql: String) throws(SQLiteError) -> Int { fatalError("unavailable") }
 
   /// Not offered. Without this, swiftc says of a body that calls it only that its result does not fit, at another
   /// line.
   @available(
     *, unavailable,
     message:
-      "there is no insert: end the INSERT with RETURNING and read the row, as in try tx.row(…)?[…] (nil when no row was inserted); tx.execute returns the count of rows changed"
+      "there is no insert: end the INSERT with RETURNING and read the row, as in try tx.row(…)?[…] (nil when no row was inserted)"
   )
   public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 { fatalError("unavailable") }
 }

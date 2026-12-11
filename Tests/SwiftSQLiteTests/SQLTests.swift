@@ -231,7 +231,7 @@ import Testing
       let db = try await freshDatabase(folder)
       // the error says which statement of the body, and which of its values
       let second: SQL = "INSERT INTO \"reals\" (\"r\") VALUES (\(1.5)), (\(Double.nan))"
-      await #expect(throws: SQLiteError.notANumber(sql: second.text, value: 2)) {
+      await #expect(throws: SQLiteError.notANumber(sql: second.text, valueNumber: 2)) {
         try await db.write { tx in
           try tx.execute("CREATE TABLE \"reals\" (\"r\" REAL) STRICT")
           try tx.execute("INSERT INTO \"reals\" (\"r\") VALUES (\(0.5))")
@@ -245,7 +245,7 @@ import Testing
         "INSERT INTO \"t\" (\"x\") VALUES (\(asValue))",
         "INSERT INTO \"t\" (\"x\") VALUES (\(optional))",
       ] {
-        await #expect(throws: SQLiteError.notANumber(sql: sql.text, value: 1)) {
+        await #expect(throws: SQLiteError.notANumber(sql: sql.text, valueNumber: 1)) {
           try await db.write { tx in try tx.execute(sql) }
         }
       }
@@ -292,7 +292,7 @@ import Testing
       let db = try await freshDatabase(folder)
       let late = Date(timeIntervalSinceReferenceDate: 252_423_993_600)
       let sql: SQL = "INSERT INTO \"t\" (\"x\") VALUES (\(1) + \(late))"
-      await #expect(throws: SQLiteError.dateOutOfRange(late, sql: sql.text, value: 2)) {
+      await #expect(throws: SQLiteError.dateOutOfRange(late, sql: sql.text, valueNumber: 2)) {
         try await db.write { tx in try tx.execute(sql) }
       }
     }

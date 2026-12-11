@@ -225,6 +225,10 @@ import Testing
         Issue.record("committed a dangling reference")
       } catch SQLiteError.constraint(let failure) {
         #expect(failure.sql == "COMMIT")
+        // in the caller's words: it wrote no COMMIT
+        let words = SQLiteError.constraint(failure).description
+        #expect(words.hasPrefix("SQLite refused the commit of this write by a constraint (787)"))
+        #expect(!words.contains("`COMMIT`"))
       }
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
       #expect(

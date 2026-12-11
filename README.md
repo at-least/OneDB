@@ -4,11 +4,60 @@ Agents write this project entirely, and it is fully optimized for agent vibe cod
 the one file written for a human; every other file is written by an agent for agents.
 
 [SQLite](https://sqlite.org) for Swift under a small synchronous API: one file, one writer connection and four readers
-in WAL mode, owned by the package and never handed out.
+in WAL mode, owned by the package and never handed out. It carries its own SQLite and needs nothing from the system.
 
-**It carries SQLite whole** (NOTICE names the release): the amalgamation's `sqlite3.c` and `sqlite3.h`, untouched, built by SwiftPM with
-the options `Package.swift` states. Nothing is needed from the system. NOTICE says where the two files came from and
-their hashes.
+## Use
+
+```swift
+.package(url: "git@github.com:newlix/swift-sqlite.git", exact: "0.1.0")   // product "SwiftSQLite"
+
+import SwiftSQLite
+
+let db = try SQLiteDatabase(path: "/srv/db/app.db")
+
+try await db.write { tx in
+  try tx.execute("UPDATE \"stories\" SET \"name\" = \(name) WHERE \"id\" = \(id)")
+}
+
+let made: Int64? = try await db.write { tx in
+  try tx.row("INSERT INTO \"stories\" (\"name\", \"made_at\") VALUES (\(name), \(Date())) RETURNING \"id\"")?["id"]
+}
+
+let names: [String] = try await db.read { tx in
+  try tx.rows("SELECT \"name\" FROM \"stories\" WHERE \"id\" IN (\(ids)) ORDER BY \"id\"").map { try $0["name"] }
+}
+```
+
+- `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
+  called. Inside it: `execute` (returns the count of rows its statement changed), `rows`, `row`. An inserted row's
+  id is read with `RETURNING`, through `row`: nil when the statement inserted none.
+- `read` is one snapshot, taken when the body starts. Reads run side by side. Inside it: `rows`, `row`.
+- The schema's version is kept in `PRAGMA user_version`, read and written inside the write that makes the change:
+  there is no migrator.
+- `db.vacuum()` rebuilds the file to the size its rows need, after a large deletion: SQLite runs VACUUM in no
+  transaction, so no body can. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
+  included, until the database is closed (its last reference gone).
+- `writeWithoutForeignKeys` is a write for a migration that rebuilds a table others reference (create the new one,
+  copy, DROP the old, RENAME): foreign keys are not enforced while its body runs, so the DROP deletes no child row.
+  Every reference is checked before the commit, and a row left referring to nothing rolls it all back.
+- A caller cancelled before its body starts gets `CancellationError` and the body never runs. A body that has
+  started runs to its end, and its transaction commits or rolls back as it would have.
+- Every connection has a thread of its own, so a slow statement never holds one of Swift's cooperative threads.
+- A list interpolated for `IN (\(ids))` is one parameter whatever its length. Its values are compared as they are:
+  give a TEXT column a `[String]` and an INTEGER column an `[Int64]`.
+- A statement stays prepared after its call and is found again by its text, up to 128 on each connection, the one
+  used longest ago dropped first: a loop of one INSERT parses it once.
+- A `Date` is stored as the text `YYYY-MM-DD HH:MM:SS.SSS` in UTC, to the millisecond: it sorts as text and reads
+  plainly in the `sqlite3` program.
+- Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a ten-second wait for
+  another connection's lock before `SQLiteError.busy`. A body cannot change them; it sets only
+  `PRAGMA user_version` and `PRAGMA defer_foreign_keys`.
+- Not here, on purpose: a migrator, a query builder, record mapping, savepoints, custom SQL functions, `ATTACH`,
+  temporary tables, in-memory databases, and observation: a caller that shows data another call may change reads it
+  again when it wants it fresh. `PRAGMA data_version` is no shortcut for that here: SQLite counts it for each
+  connection apart, and two reads may run on two connections.
+
+The file is an ordinary SQLite file: the `sqlite3` program and other libraries read it while it is open here.
 
 ## What it refuses, and when
 
@@ -18,10 +67,11 @@ The compiler refuses:
 
 - an `await` inside a write or a read (the body is synchronous), and so a write or a read nested in another;
 - the transaction value leaving its body: captured by a `Task`, kept in a variable outside, or returned;
-- a `String` given where SQL is asked: a statement is a `SQL` value, made from a string literal;
-- a value of a type outside the closed set (Int64, Int, Double, Bool, String, Data, Date, SQLiteValue, an Optional of
-  one, a list `[Int64]` or `[String]`) interpolated into SQL or read from a row: the set has no way in for a type of
-  your own, which goes through its `rawValue`;
+- a `String` given where SQL is asked: a statement is a `SQL` value, made from a string literal (kept in a constant
+  as `let q: SQL = "…"`);
+- a value of a type outside the closed set (Int64, Int, Double, Bool, String, Data, Date, an Optional of one,
+  SQLiteValue, a list `[Int64]` or `[String]`) interpolated into SQL or read from a row: the set has no way in for a
+  type of your own, which goes through its `rawValue`;
 - `execute` inside a read;
 - `insert`: an inserted row's id is read with `RETURNING`.
 
@@ -40,56 +90,11 @@ interpolated and no others. After the statement ran, a call is refused when `row
 read does not hold the type asked for (the error names the column and the SQL), and when a TEXT value is not UTF-8
 (its bytes are read as `Data` through `CAST(… AS BLOB)`).
 
-## Use
-
-```swift
-.package(url: "git@github.com:newlix/swift-sqlite.git", exact: "0.1.0")   // product "SwiftSQLite"
-
-import SwiftSQLite
-
-let db = try SQLiteDatabase(path: "/srv/db/app.db")
-
-let id: Int64? = try await db.write { tx in
-  try tx.row("INSERT INTO \"stories\" (\"name\", \"made_at\") VALUES (\(name), \(Date())) RETURNING \"id\"")?["id"]
-}
-
-let names: [String] = try await db.read { tx in
-  try tx.rows("SELECT \"name\" FROM \"stories\" WHERE \"id\" IN (\(ids)) ORDER BY \"id\"").map { try $0["name"] }
-}
-```
-
-- `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
-  called. Inside it: `execute` (returns the rows its statement changed), `rows`, `row`. An inserted row's id is read
-  with `RETURNING`, through `row`: nil when the statement inserted none.
-- There is no observation: a caller that shows data another call may change reads it again when it wants it fresh.
-  `PRAGMA data_version` is no shortcut for that here: SQLite counts it for each connection apart, and two reads may
-  run on two connections.
-- `db.vacuum()` rebuilds the file to the size its rows need, after a large deletion: SQLite runs VACUUM in no
-  transaction, so no body can. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
-  included, until the database is let go.
-- `writeWithoutForeignKeys` is a write for a migration that rebuilds a table others reference (create the new one,
-  copy, DROP the old, RENAME): foreign keys are not enforced while its body runs, so the DROP deletes no child row.
-  Every reference is checked before the commit, and a row left referring to nothing rolls it all back.
-- `read` is one snapshot, taken when the body starts. Reads run side by side. Inside it: `rows`, `row`.
-- A caller cancelled before its body starts gets `CancellationError` and the body never runs. A body that has
-  started runs to its end, and its transaction commits or rolls back as it would have.
-- Every connection has a thread of its own, so a slow query never holds one of Swift's cooperative threads.
-- A list interpolated for `IN (\(ids))` is one parameter whatever its length. Its values are compared as they are:
-  give a TEXT column a `[String]` and an INTEGER column an `[Int64]`.
-- A statement stays prepared after its call and is found again by its text, up to 128 on each connection, the one
-  used longest ago dropped first: a loop of one INSERT parses it once.
-- A `Date` is stored as the text `YYYY-MM-DD HH:MM:SS.SSS` in UTC, to the millisecond: it sorts as text and reads
-  plainly in the `sqlite3` program.
-- Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a ten-second wait for
-  another connection's lock before `SQLiteError.busy`. A body cannot change them; it sets only
-  `PRAGMA user_version` and `PRAGMA defer_foreign_keys`.
-- Not here, on purpose: a migrator (keep the schema's version in `PRAGMA user_version`, written inside the write that
-  makes the change), a query builder, record mapping, observation, savepoints, custom SQL functions, `ATTACH`,
-  temporary tables, in-memory databases.
-
-The file is an ordinary SQLite file: the `sqlite3` program and other libraries read it while it is open here.
-
 ## Update SQLite
+
+The package carries SQLite whole: the amalgamation's `sqlite3.c` and `sqlite3.h`, untouched, built by SwiftPM with the
+options `Package.swift` states, so nothing is needed from the system. NOTICE names the release, where the two files
+came from and their hashes.
 
 `scripts/update-sqlite.sh` takes the release sqlite.org's download page offers, checks the zip's SHA3-256 against the
 one the page prints, and rewrites the two source files, NOTICE and the version the tests pin. Then run

@@ -50,9 +50,13 @@ let timeTable: SQL = """
 
   @Test func aTimeOutsideItsYearsOrShapeIsRefused() async throws {
     let early = Date(timeIntervalSinceReferenceDate: -12_622_780_800.001)
-    #expect(throws: SQLiteError.dateOutOfRange(early, sql: "", value: 0)) { try early.sqliteValue }
+    #expect(throws: SQLiteError.dateOutOfRange(early, sql: "", valueNumber: 0)) {
+      try early.sqliteValue
+    }
     let late = Date(timeIntervalSinceReferenceDate: 252_423_993_600)
-    #expect(throws: SQLiteError.dateOutOfRange(late, sql: "", value: 0)) { try late.sqliteValue }
+    #expect(throws: SQLiteError.dateOutOfRange(late, sql: "", valueNumber: 0)) {
+      try late.sqliteValue
+    }
     for text in [
       "2026-12-11T14:40:00.123Z", "2026-12-11 14:40:00", "2026-02-30 00:00:00.000",
       "2026-12-11 24:00:00.000",

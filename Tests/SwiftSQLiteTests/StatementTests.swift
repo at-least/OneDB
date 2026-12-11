@@ -65,7 +65,7 @@ import Testing
       // a ? by hand does not take the place of a value lost inside quotes, though the count is the same
       let term = "a"
       let both: SQL = "SELECT \"x\" FROM \"t\" WHERE 'a' LIKE '%\(term)%' OR \"x\" = ?"
-      await #expect(throws: SQLiteError.valueNotAParameter(sql: both.text, value: 1)) {
+      await #expect(throws: SQLiteError.valueNotAParameter(sql: both.text, valueNumber: 1)) {
         _ = try await db.read { tx in try tx.rows(both) }
       }
       let named: SQL = "SELECT \"x\" FROM \"t\" WHERE 'a' LIKE '%\(term)%' OR \"x\" = :x"
@@ -177,7 +177,7 @@ import Testing
       let inQuotes = await #expect(throws: SQLiteError.self) {
         _ = try await db.read { tx in try tx.rows(quoted) }
       }
-      #expect(inQuotes == .valueNotAParameter(sql: quoted.text, value: 1))
+      #expect(inQuotes == .valueNotAParameter(sql: quoted.text, valueNumber: 1))
       #expect(inQuotes?.description.contains("LIKE '%' || \\(value) || '%'") == true)
       let asName = await #expect(throws: SQLiteError.self) {
         _ = try await db.read { tx in try tx.rows("SELECT \"x\" FROM \(table)") }
@@ -205,7 +205,7 @@ import Testing
         return try (tx is SQLiteWriteTx ? names + ["journal_mode"] : names).map {
           let row = try tx.row(SQL(trusted: "PRAGMA \($0)"))
           let name = $0 == "busy_timeout" ? "timeout" : $0
-          return "\($0) \(try row?[name] as SQLiteValue? ?? .null)"
+          return "\($0) \(try row?[name] ?? SQLiteValue.null)"
         }
       }
       let writerBefore = try await db.write { tx in try settings(tx) }
@@ -489,6 +489,10 @@ import Testing
       } catch SQLiteError.busy(let failure) {
         #expect(failure.code == 5)
         #expect(failure.sql == "BEGIN IMMEDIATE")
+        // in the caller's words: it wrote db.write, never BEGIN IMMEDIATE
+        let words = SQLiteError.busy(failure).description
+        #expect(words.hasPrefix("db.write could not start"))
+        #expect(!words.contains("BEGIN IMMEDIATE"))
       }
       latch.release()
       try await holder.value
@@ -509,10 +513,15 @@ import Testing
     #expect(
       FileManager.default.fileExists(atPath: literal),
       "written as the file named so, mode=ro not read")
-    #expect(throws: SQLiteError.noFile(path: ":memory:")) {
-      _ = try SQLiteDatabase(path: ":memory:")
+    for path in [":memory:", ""] {
+      let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      guard case .cannotOpen(path, let failure) = refused else {
+        Issue.record("\(String(describing: refused))")
+        continue
+      }
+      #expect(failure.message == "the path names no file: give the path of a file on disk")
+      #expect(refused?.description.hasSuffix(failure.message) == true)
     }
-    #expect(throws: SQLiteError.noFile(path: "")) { _ = try SQLiteDatabase(path: "") }
   }
 
   @Test func aKeptStatementRunsAgainFromItsStartWithItsNewValues() async throws {

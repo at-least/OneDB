@@ -74,7 +74,7 @@ struct Child {
     try await withScratch { folder in
       let path = folder.appending(path: "crash.db").path
       let child = try Child(
-        try productsFolder().appending(path: "SQLiteCrashChild").path, [path, "200"])
+        try productsFolder().appending(path: "SQLiteCrashChild").path, [path])
       let said = await child.line()
       let wal =
         (try? FileManager.default.attributesOfItem(atPath: path + "-wal")[.size] as? Int) ?? 0

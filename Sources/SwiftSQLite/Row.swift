@@ -36,7 +36,8 @@ public struct SQLiteRow: Sendable {
 
   /// The value of the column named `name` (exactly, as the SELECT names it), as the type the place it is read into
   /// asks for: one of the closed set, or an Optional of one for a column that may be NULL. Throws when no column or
-  /// more than one has that name, or when the value does not fit the type (NULL into a non-Optional included).
+  /// more than one has that name, or when the value does not fit the type (NULL into a non-Optional included). Read
+  /// as `SQLiteValue`, a NULL is `.null`: there is no `SQLiteValue?`.
   public subscript(_ name: String) -> Int64 { get throws(SQLiteError) { try value(name) } }
   public subscript(_ name: String) -> Int64? { get throws(SQLiteError) { try optional(name) } }
   public subscript(_ name: String) -> Int { get throws(SQLiteError) { try value(name) } }
@@ -52,15 +53,12 @@ public struct SQLiteRow: Sendable {
   public subscript(_ name: String) -> Date { get throws(SQLiteError) { try value(name) } }
   public subscript(_ name: String) -> Date? { get throws(SQLiteError) { try optional(name) } }
   public subscript(_ name: String) -> SQLiteValue { get throws(SQLiteError) { try value(name) } }
-  public subscript(_ name: String) -> SQLiteValue? {
-    get throws(SQLiteError) { try optional(name) }
-  }
 
   /// Any other type: refused where it is written, with the fix.
   @available(
     *, unavailable,
     message:
-      "a column is read as Int64, Int, Double, Bool, String, Data, Date or SQLiteValue (or an Optional of one): read it into one of them and convert (an enum's or an id's init(rawValue:))"
+      "a column is read as Int64, Int, Double, Bool, String, Data, Date (or an Optional of one) or SQLiteValue, whose .null is a NULL: read it into one of them and convert (an enum's or an id's init(rawValue:))"
   )
   public subscript<T>(_ name: String) -> T { fatalError("unavailable") }
 
