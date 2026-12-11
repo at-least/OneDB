@@ -18,6 +18,8 @@ final class Authorizer {
   var refuseAll = false
   /// The statement being parsed makes a table, an index, a trigger or a view.
   var makesSchema = false
+  /// A statement parsed since this was last asked gave `PRAGMA defer_foreign_keys` an argument.
+  var setDeferral = false
 }
 
 /// What makes or drops a temporary table, index, trigger or view.
@@ -61,7 +63,9 @@ private let authorize:
     }
     if !setting {
       guard argument != nil, let name else { return SQLITE_OK }
-      if pragmasWithArgument.contains(String(cString: name).lowercased()) { return SQLITE_OK }
+      let pragma = String(cString: name).lowercased()
+      if pragma == "defer_foreign_keys" { authorizer.setDeferral = true }
+      if pragmasWithArgument.contains(pragma) { return SQLITE_OK }
     }
     authorizer.deniedSetting = true
     return SQLITE_DENY
@@ -87,6 +91,14 @@ final class Connection: @unchecked Sendable {
 
   init(path: String, writer: Bool, busyTimeout: Duration) throws(SQLiteError) {
     guard !path.isEmpty, path != ":memory:" else { throw .noFile(path: path) }
+    // C would end the path at a NUL, and open the file named by what stands before it
+    guard !path.utf8.contains(0) else {
+      throw .cannotOpen(
+        path: path,
+        SQLiteFailure(
+          code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
+          message: "the path holds a NUL character", sql: ""))
+    }
     var opened: OpaquePointer?
     let flags =
       (writer ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READWRITE)
@@ -114,14 +126,34 @@ final class Connection: @unchecked Sendable {
     } catch {
       // with the statements it kept: a connection is not released while one of its statements lives
       close()
+      // SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's
+      if case .failed(let f) = error {
+        throw .cannotOpen(
+          path: path,
+          SQLiteFailure(code: f.code, extendedCode: f.extendedCode, message: f.message, sql: ""))
+      }
       throw error
     }
   }
 
-  func close() {
+  /// SQLite decides while it parses a statement whether a foreign key's RESTRICT acts at once or at the commit, by
+  /// `PRAGMA defer_foreign_keys` as it stands then. Setting it makes SQLite parse every statement again; the end of
+  /// the transaction, which sets it back, does not: a statement kept from a write that deferred would defer in every
+  /// later one. So the statements kept are dropped when such a write ends.
+  func endWrite() {
+    if authorizer.setDeferral { forgetKept() }
+    authorizer.setDeferral = false
+    madeTemporary = nil
+  }
+
+  private func forgetKept() {
     for entry in kept.values { sqlite3_finalize(entry.statement) }
-    for statement in ownKept.values { sqlite3_finalize(statement) }
     kept = [:]
+  }
+
+  func close() {
+    forgetKept()
+    for statement in ownKept.values { sqlite3_finalize(statement) }
     ownKept = [:]
     sqlite3_close_v2(handle)
   }

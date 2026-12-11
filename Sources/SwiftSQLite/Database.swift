@@ -89,7 +89,7 @@ public final class SQLiteDatabase: Sendable {
     on connection: Connection, checkingForeignKeys: Bool, _ body: (SQLiteWriteTx) throws -> T
   ) throws -> T {
     try connection.control("BEGIN IMMEDIATE")
-    connection.madeTemporary = nil
+    defer { connection.endWrite() }
     let tx = SQLiteWriteTx(connection)
     do {
       let value = try body(tx)

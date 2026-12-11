@@ -72,6 +72,63 @@ import Testing
     }
   }
 
+  /// A statement whose run failed is kept like any other, and its next run starts clean.
+  @Test func aKeptStatementThatFailedRunsAgain() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let keys: [Int64] = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"keys\" (\"k\" INTEGER PRIMARY KEY) STRICT")
+        func add(_ k: Int64) throws -> Int {
+          try tx.execute("INSERT INTO \"keys\" (\"k\") VALUES (\(k))")
+        }
+        #expect(try add(1) == 1)
+        #expect(throws: SQLiteError.self) { try add(1) }
+        #expect(try add(2) == 1)
+        return try tx.rows("SELECT \"k\" FROM \"keys\" ORDER BY \"k\"").map { try $0["k"] }
+      }
+      #expect(keys == [1, 2])
+    }
+  }
+
+  @Test(arguments: [
+    ("INSERT INTO \"ruled\" (\"n\", \"u\") VALUES (NULL, 1)", 1299),
+    ("INSERT INTO \"ruled\" (\"n\", \"u\") VALUES (1, 7)", 2067),
+    ("INSERT INTO \"ruled\" (\"n\", \"u\") VALUES (-1, 2)", 275),
+    ("INSERT INTO \"ruled\" (\"n\", \"u\") VALUES ('word', 3)", 3091),
+  ])
+  func aBrokenRuleIsAConstraintWithItsOwnCode(_ sql: String, _ code: Int32) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"ruled\" (\"n\" INTEGER NOT NULL CHECK (\"n\" >= 0), \"u\" INTEGER UNIQUE) STRICT"
+        )
+        try tx.execute("INSERT INTO \"ruled\" (\"n\", \"u\") VALUES (0, 7)")
+      }
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute(SQL(trusted: sql)) }
+      }
+      guard case .constraint(let failure) = refused else {
+        Issue.record("\(String(describing: refused))")
+        return
+      }
+      #expect(failure.extendedCode == code)
+      #expect(failure.sql == sql)
+    }
+  }
+
+  /// One spelling for a column: the name as the statement gives it. No second way to read `Name` as `name`.
+  @Test func aColumnIsReadByItsNameInItsExactCase() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "SELECT 1 AS \"Name\""
+      let wanted = SQLiteError.noSuchColumn(column: "name", sql: sql.text, columns: ["Name"])
+      await #expect(throws: wanted) {
+        _ = try await db.read { tx in try tx.row(sql)?["name"] as Int64? }
+      }
+    }
+  }
+
   @Test func aValueInATriggersOrAViewsBodyIsRefusedWithItsFix() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

@@ -336,6 +336,90 @@ import Testing
     }
   }
 
+  /// The package's own PRAGMA that turns enforcement off and on is a kept statement: it must act each time it runs.
+  @Test func aSecondRebuildWithoutForeignKeysKeepsTheChildrenToo() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"owners\" (\"id\" INTEGER PRIMARY KEY) STRICT")
+        try tx.execute(
+          "CREATE TABLE \"owned\" (\"owner\" INTEGER NOT NULL REFERENCES \"owners\" (\"id\") ON DELETE CASCADE) STRICT"
+        )
+        try tx.execute("INSERT INTO \"owners\" (\"id\") VALUES (1)")
+        try tx.execute("INSERT INTO \"owned\" (\"owner\") VALUES (1)")
+      }
+      for _ in 0..<2 {
+        try await db.writeWithoutForeignKeys { tx in
+          try tx.execute("CREATE TABLE \"owners_new\" (\"id\" INTEGER PRIMARY KEY) STRICT")
+          try tx.execute("INSERT INTO \"owners_new\" (\"id\") SELECT \"id\" FROM \"owners\"")
+          try tx.execute("DROP TABLE \"owners\"")
+          try tx.execute("ALTER TABLE \"owners_new\" RENAME TO \"owners\"")
+        }
+        let owned: Int64? = try await db.read { tx in
+          try tx.row("SELECT count(*) AS \"n\" FROM \"owned\"")?["n"]
+        }
+        #expect(owned == 1)
+        let refused = await #expect(throws: SQLiteError.self) {
+          try await db.write { tx in try tx.execute("INSERT INTO \"owned\" (\"owner\") VALUES (9)")
+          }
+        }
+        guard case .constraint = refused else {
+          Issue.record("\(String(describing: refused))")
+          return
+        }
+      }
+    }
+  }
+
+  /// SQLite decides while parsing whether RESTRICT acts at once, by the flag as it stands then: a statement kept
+  /// from a write that deferred must not defer in the next, nor one kept from before refuse at once in one that does.
+  @Test func aStatementKeptUnderDeferredForeignKeysIsNotUsedWithoutThemNorTheOtherWay() async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let emptying: SQL = "DELETE FROM \"nodes\" WHERE \"id\" >= \(0)"
+      @Sendable func fill(_ tx: SQLiteWriteTx) throws {
+        try tx.execute("INSERT INTO \"nodes\" (\"id\", \"parent\") VALUES (1, NULL), (2, 1)")
+      }
+      try await db.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"nodes\" (\"id\" INTEGER PRIMARY KEY, \"parent\" INTEGER REFERENCES \"nodes\" (\"id\") ON DELETE RESTRICT) STRICT"
+        )
+        try fill(tx)
+      }
+      let refusedAtOnce = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute(emptying) }
+      }
+      guard case .constraint = refusedAtOnce else {
+        Issue.record("\(String(describing: refusedAtOnce))")
+        return
+      }
+      // kept from the write above, where it refused at once: deferred here, it must wait for the commit
+      try await db.write { tx in
+        try tx.execute("PRAGMA defer_foreign_keys = ON")
+        try tx.execute(emptying)
+        try fill(tx)
+      }
+      // kept from the write above, where it deferred: here it must refuse at once again
+      let refusedAgain = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute(emptying) }
+      }
+      guard case .constraint = refusedAgain else {
+        Issue.record("\(String(describing: refusedAgain))")
+        return
+      }
+      // and the same a second time round
+      try await db.write { tx in
+        try tx.execute("PRAGMA defer_foreign_keys = ON")
+        try tx.execute(emptying)
+        try fill(tx)
+      }
+      await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute(emptying) }
+      }
+    }
+  }
+
   /// After a large deletion the file keeps its size until it is rebuilt; a body cannot do that, and is told who can.
   @Test func vacuumGivesBackTheSpaceOfDeletedRowsAndKeepsTheRest() async throws {
     try await withScratch { folder in

@@ -78,6 +78,86 @@ import Testing
     }
   }
 
+  /// A STRICT column stores a value in its own type where it can and refuses it where it cannot, so what was bound
+  /// as one type may read back only as another.
+  @Test func aValueStoredTakesItsColumnsTypeAndReadsAsThat() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"typed\" (\"i\" INTEGER, \"r\" REAL, \"s\" TEXT) STRICT")
+        try tx.execute("INSERT INTO \"typed\" (\"r\", \"s\") VALUES (\(2), \(5))")
+        let row = try #require(
+          try tx.row(
+            "SELECT \"r\", \"s\", typeof(\"r\") AS \"tr\", typeof(\"s\") AS \"ts\" FROM \"typed\""))
+        #expect(try row["tr"] == "real")
+        #expect(try row["ts"] == "text")
+        #expect(try row["r"] == 2.0)
+        #expect(try row["s"] == "5")
+        #expect(throws: SQLiteError.self) { _ = try row["r"] as Int64 }
+        #expect(throws: SQLiteError.self) { _ = try row["s"] as Int64 }
+        let refused = #expect(throws: SQLiteError.self) {
+          try tx.execute("INSERT INTO \"typed\" (\"i\") VALUES (\(2.5))")
+        }
+        guard case .constraint(let failure) = refused else {
+          Issue.record("\(String(describing: refused))")
+          return
+        }
+        #expect(failure.extendedCode == 3091)
+      }
+    }
+  }
+
+  @Test func theSmallestAndLargestIntegersAreKeptWhole() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let ends = [Int64.min, Int64.max]
+      let found: [[Int64]] = try await db.write { tx in
+        for end in ends { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(end))") }
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (0)")
+        let listed: [Int64] = try tx.rows(
+          "SELECT \"x\" FROM \"t\" WHERE \"x\" IN (\(ends)) ORDER BY \"x\""
+        ).map { try $0["x"] }
+        let literal: Int64? = try tx.row(
+          "SELECT \"x\" FROM \"t\" WHERE \"x\" = \(literal: Int64.min)")?["x"]
+        return [listed, [literal ?? 0]]
+      }
+      #expect(found == [ends, [Int64.min]])
+    }
+  }
+
+  /// Text with a NUL in it, empty text and empty data are values like any other once stored: not NULL, found again
+  /// by what they are.
+  @Test func aNULInTextAndTheEmptyValuesAreStoredAndFoundAgain() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let texts = ["a\0b", ""]
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"held\" (\"s\" TEXT NOT NULL, \"d\" BLOB NOT NULL) STRICT")
+        for text in texts {
+          try tx.execute("INSERT INTO \"held\" (\"s\", \"d\") VALUES (\(text), \(Data()))")
+        }
+        try tx.execute("INSERT INTO \"held\" (\"s\", \"d\") VALUES (\("a"), \(Data([0, 1, 0])))")
+        let one: [String] = try tx.rows("SELECT \"s\" FROM \"held\" WHERE \"s\" = \("a\0b")").map {
+          try $0["s"]
+        }
+        #expect(one == ["a\0b"])
+        let listed: [String] = try tx.rows(
+          "SELECT \"s\" FROM \"held\" WHERE \"s\" IN (\(texts)) ORDER BY rowid"
+        ).map { try $0["s"] }
+        #expect(listed == texts)
+        let data: [Data] = try tx.rows("SELECT \"d\" FROM \"held\" ORDER BY rowid").map {
+          try $0["d"]
+        }
+        #expect(data == [Data(), Data(), Data([0, 1, 0])])
+        let lengths: [Int64] = try tx.rows(
+          "SELECT length(CAST(\"s\" AS BLOB)) AS \"n\" FROM \"held\" ORDER BY rowid"
+        )
+        .map { try $0["n"] }
+        #expect(lengths == [3, 0, 1])
+      }
+    }
+  }
+
   /// What follows a value is no part of its parameter's name: `\(a)\(literal: 5)` is not the fifteenth value.
   @Test func aValuesParameterEndsWhereTheValueDoes() async throws {
     try await withScratch { folder in
