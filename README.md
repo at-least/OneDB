@@ -22,7 +22,8 @@ The compiler refuses:
 - a value of a type outside the closed set (Int64, Int, Double, Bool, String, Data, Date, SQLiteValue, an Optional of
   one, a list `[Int64]` or `[String]`) interpolated into SQL or read from a row: the set has no way in for a type of
   your own, which goes through its `rawValue`;
-- `execute` inside a read.
+- `execute` inside a read;
+- `insert`: an inserted row's id is read with `RETURNING`.
 
 Each of these is a planted file in the tests that must not compile.
 

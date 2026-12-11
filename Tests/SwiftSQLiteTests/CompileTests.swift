@@ -136,6 +136,17 @@ func compile(_ body: String, in folder: URL) throws -> Compiled {
       "read it into one of them and convert (an enum's or an id's init(rawValue:))"
     ),
     (
+      "an insert asked for its rowid",
+      """
+      _ = try await db.write { tx in
+        if try tx.rows("SELECT 1 AS x").isEmpty { return nil as Int64? }
+        let id = try tx.insert("INSERT INTO t (x) VALUES (1)")
+        return id
+      }
+      """,
+      "there is no insert: end the INSERT with RETURNING and read the row"
+    ),
+    (
       "a String made SQL through the literal's initializer",
       """
       let built = "DELETE FROM t WHERE x = " + String(1)

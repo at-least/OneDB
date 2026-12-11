@@ -178,4 +178,13 @@ public final class SQLiteWriteTx: SQLiteReadTx {
   public func execute(_ sql: SQL) throws(SQLiteError) -> Int {
     try open(sql.text).execute(sql.text, sql.binds)
   }
+
+  /// Not offered. Without this, swiftc says of a body that calls it only that its result does not fit, at another
+  /// line.
+  @available(
+    *, unavailable,
+    message:
+      "there is no insert: end the INSERT with RETURNING and read the row, as in try tx.row(…)?[…] (nil when no row was inserted); tx.execute returns the count of rows changed"
+  )
+  public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 { fatalError("unavailable") }
 }
