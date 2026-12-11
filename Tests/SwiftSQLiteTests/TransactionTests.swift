@@ -25,16 +25,15 @@ import Testing
         }
       }
       try await latch.waitEntered()
-      let queued = DispatchSemaphore(value: 0)
       let b = Task {
-        queued.signal()
         try await db.write { tx in
           events.add("B begins")
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
         }
         events.add("B committed")
       }
-      try await offPool(queued)
+      // B waits behind A before A is let go: an order, not a race
+      while db.queuedWrites == 0, !Task.isCancelled { await Task.yield() }
       latch.release()
       await #expect(throws: CancellationError.self) { try await a.value }
       try await b.value
@@ -251,6 +250,24 @@ import Testing
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
           do { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (9)") } catch {}
           try tx.execute(next)
+        }
+      }
+      #expect(try await count(db) == 0)
+    }
+  }
+
+  @Test func aBodyThatSwallowsTheRollbackAndReturnsIsToldNothingWasCommitted() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute(
+          "CREATE TRIGGER \"no9\" BEFORE INSERT ON \"t\" WHEN NEW.\"x\" = 9 BEGIN SELECT RAISE(ROLLBACK, 'no 9'); END"
+        )
+      }
+      await #expect(throws: SQLiteError.rolledBack(sql: "COMMIT")) {
+        try await db.write { tx in
+          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+          do { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (9)") } catch {}
         }
       }
       #expect(try await count(db) == 0)

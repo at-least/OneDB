@@ -40,6 +40,21 @@ let good = #"""
       try tx.execute(SQL(trusted: "PRAGMA user_version = " + String(at)))
     }
   }
+
+  func fetch(_ tx: SQLiteReadTx, _ sql: SQL) throws -> [SQLiteRow] { try tx.rows(sql) }
+
+  func throughAFunctionOfTheSources(_ tx: SQLiteReadTx, names: inout Set<String>) throws {
+    names.insert("no SQL: a set's insert")
+    let sql: SQL = "SELECT \"id\" FROM \"stories\""
+    _ = try fetch(tx, sql)
+    _ = try fetch(tx, "SELECT \"at\" FROM \"writes\" WHERE \"id\" = \(1)")
+  }
+
+  func aLocalValueOfTheSameName(_ db: SQLiteDatabase) async throws {
+    let sql: SQL = "SELECT \"name\" FROM \"stories\""
+    _ = try await db.read { tx in try tx.rows(sql) }
+    _ = try await db.read { try $0.rows("SELECT 2 AS \"two\"") }
+  }
   """#
 
 let bad = #"""
@@ -58,6 +73,12 @@ let bad = #"""
     try tx.execute("DELETE FROM \"stories\" WHERE \(sql: part)")
     try tx.execute(missing)
     try tx.execute("DELETE FROM \"stories\" WHERE \(sql: misnamed)")
+    _ = try tx.rows("SELECT \"id\" FROM \"stories\" WHERE \"name\" LIKE '%\(table)%'")
+    try tx.execute("PRAGMA user_version = \(id)")
+    _ = try fetch(tx, "SELECT \"id\" FORM \"stories\"")
+    var folded: SQL = "DELETE FROM \"stories\""
+    folded = "\(sql: folded) WHERE \"id\" = \(id)"
+    try tx.execute(folded)
   }
   let misnamed: SQL = "\"nmae\" = \(1)"
   """#
@@ -95,7 +116,8 @@ let bad = #"""
     let (report, _) = try await report(["Good.swift": good])
     #expect(report.findings == [])
     #expect(report.unchecked == [])
-    #expect(report.checked == 6, "every call but the trusted one")
+    #expect(
+      report.checked == 10, "every call but the trusted one, the set's and the parameter handed on")
   }
 
   @Test func eachRefusalNamesItsFileLineAndTheFix() async throws {
@@ -105,24 +127,28 @@ let bad = #"""
     }
     #expect(
       lines == [
-        "Bad.swift:4:18 SQLite failed (1): no such column: nmae, for `UPDATE \"stories\" SET \"nmae\" = NULL`",
+        "Bad.swift:4:18 SQLite failed (1): no such column: nmae, for `UPDATE \"stories\" SET \"nmae\" = ?`",
         "Bad.swift:5:19 SQLite failed (1): near \"\"stories\"\": syntax error, for `SELECT \"id\" FORM \"stories\"`",
         "Bad.swift:6:18 `SELECT \"id\" FROM \"stories\"` returns rows: read them with tx.rows or tx.row, not execute or insert",
-        "Bad.swift:7:18 `DELETE FROM \"stories\" WHERE \"id\" = NULL` returns no rows: run it with tx.execute or tx.insert, not rows or row",
-        "Bad.swift:8:18 `DELETE FROM \"stories\" WHERE \"id\" = ? AND \"at\" = NULL` has 2 parameters and 1 interpolated values: write each value where it goes as \\(value), never a ? by hand",
+        "Bad.swift:7:18 `DELETE FROM \"stories\" WHERE \"id\" = ?` returns no rows: run it with tx.execute or tx.insert, not rows or row",
+        "Bad.swift:8:18 `DELETE FROM \"stories\" WHERE \"id\" = ? AND \"at\" = ?` has a parameter written by hand (2 parameters, 1 interpolated values): write each value where it goes as \\(value), never ?, ?1 or :name",
         "Bad.swift:9:18 more than one statement in one call: `DELETE FROM \"stories\"; DELETE FROM \"writes\"`; call execute once per statement",
         "Bad.swift:10:18 a body may not begin, commit, roll back or make a savepoint: `COMMIT`; write's transaction ends with the body, and a throw rolls it back",
         "Bad.swift:11:18 SQLite failed (1): no such column: \"draft\" - should this be a string literal in single-quotes?, for `UPDATE \"stories\" SET \"name\" = \"draft\"`",
-        "Bad.swift:15:18 SQLite failed (1): no such column: \"nmae\" - should this be a string literal in single-quotes?, for `DELETE FROM \"stories\" WHERE \"nmae\" = NULL`",
+        "Bad.swift:15:18 SQLite failed (1): no such column: \"nmae\" - should this be a string literal in single-quotes?, for `DELETE FROM \"stories\" WHERE \"nmae\" = ?`",
+        "Bad.swift:16:19 `SELECT \"id\" FROM \"stories\" WHERE \"name\" LIKE '%?%'` has 0 parameters and 1 interpolated values: a value written inside quotes is text, not a parameter; join it in SQL, as in LIKE '%' || \\(value) || '%'",
+        "Bad.swift:17:18 SQLite failed (1): near \"?\": syntax error, for `PRAGMA user_version = ?`; a value cannot stand where SQLite takes no parameter: write a table's or column's name as \\(identifier:), an integer as \\(literal:)",
+        "Bad.swift:18:21 SQLite failed (1): near \"\"stories\"\": syntax error, for `SELECT \"id\" FORM \"stories\"`",
       ])
     let unchecked = report.unchecked.map { "\($0.line):\($0.column) \($0.reason)" }
     #expect(
       unchecked == [
         "12:18 `\\(identifier: table)` names a table or column known only when the program runs",
-        "13:18 `part` is no `let part: SQL = \"…\"` nor a function returning SQL from one literal in these sources",
-        "14:18 `missing` is no `let missing: SQL = \"…\"` nor a function returning SQL from one literal in these sources",
+        "13:18 `part` is no `let part: SQL = \"…\"` nor a function returning SQL from one literal in these sources: its text is known only when the program runs",
+        "14:18 `missing` is no `let missing: SQL = \"…\"` nor a function returning SQL from one literal in these sources: its text is known only when the program runs",
+        "21:18 `folded` is no `let folded: SQL = \"…\"` nor a function returning SQL from one literal in these sources: its text is known only when the program runs",
       ])
-    #expect(report.checked == 15)
+    #expect(report.checked == 22)
   }
 
   @Test func aNameTwoSQLValuesShareIsNotGuessed() async throws {
@@ -132,6 +158,9 @@ let bad = #"""
       func run(_ tx: SQLiteReadTx) throws { _ = try tx.rows(A.pick) }
       """#
     let (report, _) = try await report(["Twice.swift": twice])
-    #expect(report.unchecked.map(\.reason) == ["2 SQL values of these sources are named `pick`"])
+    #expect(
+      report.unchecked.map(\.reason) == [
+        "2 SQL values of these sources are named `pick`: give each its own name"
+      ])
   }
 }

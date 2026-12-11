@@ -10,69 +10,66 @@ public enum SQLiteValue: Hashable, Sendable {
   case blob(Data)
   case null
 
-  /// The storage class's name, as an error names what it found.
-  var storageClass: String {
+  /// The value with its storage class, as an error shows what it found.
+  var shown: String {
     switch self {
-    case .integer: "INTEGER"
-    case .real: "REAL"
-    case .text: "TEXT"
-    case .blob: "BLOB"
+    case .integer(let value): "INTEGER \(value)"
+    case .real(let value): "REAL \(value)"
+    case .text(let value): "TEXT '\(value)'"
+    case .blob(let value): "a BLOB of \(value.count) bytes"
     case .null: "NULL"
     }
   }
 }
 
-/// A Swift type bound to a statement's parameter and read from a row's column: a closed set (`closedSet`). A value that does not fit the type
-/// is refused, never turned into a zero or an empty string: `init?(sqliteValue:)` answers nil, and the row's reading
-/// throws `SQLiteError.mismatch` naming the column and the SQL. NULL is read only into an Optional
-/// (`let x: Int64? = try row["x"]`), and bound as Swift's `nil`.
-public protocol SQLiteConvertible: Sendable {
+/// A Swift type bound to a statement's parameter and read from a row's column. The set is closed: the public ways in
+/// (`SQL`'s interpolations, `SQLiteRow`'s subscripts) name each type, and a type of a caller's own goes through one of
+/// them (an id's or an enum's `rawValue`). A stored value that does not fit the type is refused, never turned into a
+/// zero or an empty string: `init?(sqliteValue:)` answers nil, and the row's reading throws `SQLiteError.mismatch`.
+protocol SQLiteConvertible: Sendable {
   /// The value bound for this one.
   var sqliteValue: SQLiteValue { get throws(SQLiteError) }
   /// This type's value from a stored one, or nil when the stored one does not fit.
   init?(sqliteValue: SQLiteValue)
   /// What a mismatch names as the type asked for.
   static var sqliteTypeName: String { get }
-  /// What closes the set: only this package can make the value, so only its types conform. A type of a caller's own
-  /// is bound and read through one of them (an id's `rawValue`, an enum's `rawValue`).
-  static var closedSet: SQLiteClosedSet { get }
 }
 
-/// The mark of the types this package binds and reads: Int64, Int, Double, Bool, String, Data, Date, SQLiteValue.
-public struct SQLiteClosedSet: Sendable {}
-
 extension SQLiteValue: SQLiteConvertible {
-  public var sqliteValue: SQLiteValue { self }
-  public init?(sqliteValue: SQLiteValue) { self = sqliteValue }
-  public static var sqliteTypeName: String { "SQLiteValue" }
-  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
+  var sqliteValue: SQLiteValue { self }
+  init?(sqliteValue: SQLiteValue) { self = sqliteValue }
+  static var sqliteTypeName: String { "SQLiteValue" }
 }
 
 extension Int64: SQLiteConvertible {
-  public var sqliteValue: SQLiteValue { .integer(self) }
+  var sqliteValue: SQLiteValue { .integer(self) }
   /// An INTEGER only: a REAL is refused, never truncated.
-  public init?(sqliteValue: SQLiteValue) {
+  init?(sqliteValue: SQLiteValue) {
     guard case .integer(let value) = sqliteValue else { return nil }
     self = value
   }
-  public static var sqliteTypeName: String { "Int64" }
-  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
+  static var sqliteTypeName: String { "Int64" }
 }
 
 extension Int: SQLiteConvertible {
-  public var sqliteValue: SQLiteValue { .integer(Int64(self)) }
-  public init?(sqliteValue: SQLiteValue) {
+  var sqliteValue: SQLiteValue { .integer(Int64(self)) }
+  init?(sqliteValue: SQLiteValue) {
     guard case .integer(let value) = sqliteValue, let int = Int(exactly: value) else { return nil }
     self = int
   }
-  public static var sqliteTypeName: String { "Int" }
-  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
+  static var sqliteTypeName: String { "Int" }
 }
 
 extension Double: SQLiteConvertible {
-  public var sqliteValue: SQLiteValue { .real(self) }
+  /// NaN is refused: SQLite would store NULL in its place.
+  var sqliteValue: SQLiteValue {
+    get throws(SQLiteError) {
+      guard !isNaN else { throw .notANumber }
+      return .real(self)
+    }
+  }
   /// A REAL, or an INTEGER a Double holds exactly (an aggregate of integers comes back INTEGER).
-  public init?(sqliteValue: SQLiteValue) {
+  init?(sqliteValue: SQLiteValue) {
     switch sqliteValue {
     case .real(let value): self = value
     case .integer(let value):
@@ -81,63 +78,58 @@ extension Double: SQLiteConvertible {
     default: return nil
     }
   }
-  public static var sqliteTypeName: String { "Double" }
-  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
+  static var sqliteTypeName: String { "Double" }
 }
 
 extension Bool: SQLiteConvertible {
-  public var sqliteValue: SQLiteValue { .integer(self ? 1 : 0) }
+  var sqliteValue: SQLiteValue { .integer(self ? 1 : 0) }
   /// The INTEGER 0 or 1 alone, as SQLite's comparisons and EXISTS give them.
-  public init?(sqliteValue: SQLiteValue) {
+  init?(sqliteValue: SQLiteValue) {
     switch sqliteValue {
     case .integer(0): self = false
     case .integer(1): self = true
     default: return nil
     }
   }
-  public static var sqliteTypeName: String { "Bool" }
-  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
+  static var sqliteTypeName: String { "Bool" }
 }
 
 extension String: SQLiteConvertible {
-  public var sqliteValue: SQLiteValue { .text(self) }
+  var sqliteValue: SQLiteValue { .text(self) }
   /// TEXT only: a BLOB is refused.
-  public init?(sqliteValue: SQLiteValue) {
+  init?(sqliteValue: SQLiteValue) {
     guard case .text(let value) = sqliteValue else { return nil }
     self = value
   }
-  public static var sqliteTypeName: String { "String" }
-  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
+  static var sqliteTypeName: String { "String" }
 }
 
 extension Data: SQLiteConvertible {
-  public var sqliteValue: SQLiteValue { .blob(self) }
+  var sqliteValue: SQLiteValue { .blob(self) }
   /// BLOB only: TEXT is refused.
-  public init?(sqliteValue: SQLiteValue) {
+  init?(sqliteValue: SQLiteValue) {
     guard case .blob(let value) = sqliteValue else { return nil }
     self = value
   }
-  public static var sqliteTypeName: String { "Data" }
-  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
+  static var sqliteTypeName: String { "Data" }
 }
 
 extension Date: SQLiteConvertible {
   /// TEXT `YYYY-MM-DD HH:MM:SS.SSS` UTC, GRDB's stored form, byte for byte: the millisecond rounded half up, as GRDB's
   /// DateFormatter writes it. Years 1601 to 9999 alone: outside them GRDB counts by the Julian calendar or writes
   /// five digits, and a stored time is refused rather than written in another shape.
-  public var sqliteValue: SQLiteValue {
+  var sqliteValue: SQLiteValue {
     get throws(SQLiteError) {
       guard let text = StoredTime.text(self) else { throw .dateOutOfRange(self) }
       return .text(text)
     }
   }
   /// TEXT in exactly that shape, a day the calendar has; the Date GRDB reads from it, bit for bit.
-  public init?(sqliteValue: SQLiteValue) {
+  init?(sqliteValue: SQLiteValue) {
     guard case .text(let text) = sqliteValue, let date = StoredTime.date(text) else { return nil }
     self = date
   }
-  public static var sqliteTypeName: String { "Date (TEXT YYYY-MM-DD HH:MM:SS.SSS)" }
-  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
+  static var sqliteTypeName: String { "Date (TEXT YYYY-MM-DD HH:MM:SS.SSS)" }
 }
 
 /// GRDB's stored form of a Date, in integer arithmetic (the proleptic Gregorian calendar, which GRDB's agrees with

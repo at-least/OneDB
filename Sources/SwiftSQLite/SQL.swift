@@ -1,16 +1,17 @@
 // One statement's text and the values it binds, written as one string literal: a value interpolated into the literal
 // becomes a parameter, never text, so no value can change what the statement is.
+import Foundation
 
 /// The SQL of one call. Made only from a string literal: `"SELECT … WHERE \"id\" = \(id)"` binds `id` to a `?`. A
-/// `String` is not accepted where a `SQL` is asked, and an interpolated value of a type outside the closed set
-/// (`SQLiteConvertible`) does not compile: interpolate its `rawValue`.
+/// `String` is not accepted where a `SQL` is asked (the literal's own text is a `StaticString`, which no running
+/// program can make), and an interpolated value of a type outside the closed set does not compile.
 public struct SQL: Sendable, ExpressibleByStringInterpolation {
   /// The statement as SQLite is given it, a `?` where each value was interpolated.
   public let text: String
   let binds: [(any SQLiteConvertible)?]
 
-  public init(stringLiteral value: String) {
-    text = value
+  public init(stringLiteral value: StaticString) {
+    text = value.description
     binds = []
   }
 
@@ -35,16 +36,28 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       binds.reserveCapacity(interpolationCount)
     }
 
-    public mutating func appendLiteral(_ literal: String) { text += literal }
+    public mutating func appendLiteral(_ literal: StaticString) { text += literal.description }
 
-    /// A value: a parameter bound to it.
-    public mutating func appendInterpolation<T: SQLiteConvertible>(_ value: T) {
-      text += "?"
-      binds.append(value)
-    }
+    /// A value: a parameter bound to it, NULL for nil. One overload for each type of the closed set, so no type of a
+    /// caller's own can join it.
+    public mutating func appendInterpolation(_ value: Int64) { bind(value) }
+    public mutating func appendInterpolation(_ value: Int64?) { bind(value) }
+    public mutating func appendInterpolation(_ value: Int) { bind(value) }
+    public mutating func appendInterpolation(_ value: Int?) { bind(value) }
+    public mutating func appendInterpolation(_ value: Double) { bind(value) }
+    public mutating func appendInterpolation(_ value: Double?) { bind(value) }
+    public mutating func appendInterpolation(_ value: Bool) { bind(value) }
+    public mutating func appendInterpolation(_ value: Bool?) { bind(value) }
+    public mutating func appendInterpolation(_ value: String) { bind(value) }
+    public mutating func appendInterpolation(_ value: String?) { bind(value) }
+    public mutating func appendInterpolation(_ value: Data) { bind(value) }
+    public mutating func appendInterpolation(_ value: Data?) { bind(value) }
+    public mutating func appendInterpolation(_ value: Date) { bind(value) }
+    public mutating func appendInterpolation(_ value: Date?) { bind(value) }
+    public mutating func appendInterpolation(_ value: SQLiteValue) { bind(value) }
+    public mutating func appendInterpolation(_ value: SQLiteValue?) { bind(value) }
 
-    /// An optional value: a parameter bound to it, NULL for nil.
-    public mutating func appendInterpolation<T: SQLiteConvertible>(_ value: T?) {
+    private mutating func bind(_ value: (any SQLiteConvertible)?) {
       text += "?"
       binds.append(value)
     }
@@ -54,15 +67,17 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     @available(
       *, unavailable,
       message:
-        "a value interpolated into SQL is bound as Int64, Int, Double, Bool, String, Data, Date or SQLiteValue (or an Optional of one), or is a list [Int64] or [String]: interpolate this value's rawValue, or \\(identifier:) for a name, \\(sql:) for a part of a statement, \\(literal:) for an integer where SQLite takes no parameter"
+        "a value interpolated into SQL is bound as Int64, Int, Double, Bool, String, Data, Date or SQLiteValue (or an Optional of one), or is a list [Int64] or [String]: convert this value to one of them (an enum's or an id's rawValue, Int64(x), String(x), Array(x)), or write \\(identifier:) for a name, \\(sql:) for a part of a statement, \\(literal:) for an integer where SQLite takes no parameter"
     )
     public mutating func appendInterpolation<T>(_ value: T) {}
 
     /// A list of integers, for `IN (\(ids))`: a subquery of its values, bound as one parameter whatever its length
     /// (none for an empty list, which no value is IN).
+    /// Its values are compared as they are, with no conversion to the column's type as a written list gets: a list
+    /// of integers finds nothing in a TEXT column holding their digits.
     public mutating func appendInterpolation(_ values: [Int64]) {
       text += "SELECT \"value\" FROM json_each(?)"
-      binds.append("[" + values.map(String.init).joined(separator: ",") + "]")
+      binds.append("[" + values.map { String($0) }.joined(separator: ",") + "]")
     }
 
     /// A list of strings, for `IN (\(names))`: as the list of integers.

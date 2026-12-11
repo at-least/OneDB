@@ -5,7 +5,7 @@ import Testing
 @testable import SwiftSQLite
 
 @Suite(.timeLimit(.minutes(1))) struct StatementTests {
-  /// The trial: sqlite-nio ran the first of two statements and dropped the second silently.
+  /// SQLite's own prepare runs the first of two statements and says nothing of the second.
   @Test func aSecondStatementInOneCallIsRefusedAndNothingRuns() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -45,6 +45,84 @@ import Testing
       let two: SQL = "INSERT INTO \"t\" (\"x\") VALUES (? + \(1))"
       await #expect(throws: SQLiteError.bindCount(sql: two.text, parameters: 2, binds: 1)) {
         try await db.write { tx in try tx.execute(two) }
+      }
+      // a numbered one takes an interpolated value's place, and the count alone would pass it
+      let numbered: SQL = "INSERT INTO \"t\" (\"x\") VALUES (\(1) + ?1)"
+      await #expect(throws: SQLiteError.bindCount(sql: numbered.text, parameters: 2, binds: 1)) {
+        try await db.write { tx in try tx.execute(numbered) }
+      }
+      #expect(try await count(db) == 0)
+    }
+  }
+
+  @Test func aValueInsideQuotesOrInANamesPlaceIsRefusedWithItsFix() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let term = "a"
+      let table = "t"
+      let quoted: SQL = "SELECT \"x\" FROM \"t\" WHERE \"x\" LIKE '%\(term)%'"
+      let inQuotes = await #expect(throws: SQLiteError.self) {
+        _ = try await db.read { tx in try tx.rows(quoted) }
+      }
+      #expect(inQuotes == .bindCount(sql: quoted.text, parameters: 0, binds: 1))
+      #expect(inQuotes?.description.contains("LIKE '%' || \\(value) || '%'") == true)
+      let asName = await #expect(throws: SQLiteError.self) {
+        _ = try await db.read { tx in try tx.rows("SELECT \"x\" FROM \(table)") }
+      }
+      #expect(asName?.description.contains("name as \\(identifier:)") == true)
+      #expect(asName?.localizedDescription == asName?.description)
+    }
+  }
+
+  @Test(arguments: [
+    "PRAGMA query_only = ON", "PRAGMA foreign_keys = OFF", "PRAGMA journal_mode = DELETE",
+    "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA busy_timeout = 0",
+    "ATTACH DATABASE 'other.db' AS \"other\"",
+    "DETACH DATABASE \"main\"",
+  ])
+  func aBodyCannotChangeItsConnection(_ setting: String) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder, readers: 1)
+      @Sendable func settings(_ tx: SQLiteReadTx) throws -> [String] {
+        // a reader cannot ask its journal mode: SQLite counts that PRAGMA as one that writes
+        let names = ["foreign_keys", "query_only", "locking_mode", "busy_timeout"]
+        return try (tx is SQLiteWriteTx ? names + ["journal_mode"] : names).map {
+          let row = try tx.row(SQL(trusted: "PRAGMA \($0)"))
+          let name = $0 == "busy_timeout" ? "timeout" : $0
+          return "\($0) \(try row?[name] as SQLiteValue? ?? .null)"
+        }
+      }
+      let writerBefore = try await db.write { tx in try settings(tx) }
+      let readerBefore = try await db.read { tx in try settings(tx) }
+      // each way a statement reaches SQLite's parser: the two calls, in a write and in a read, and behind another
+      await #expect(throws: SQLiteError.connectionSetting(sql: setting)) {
+        try await db.write { tx in try tx.execute(SQL(trusted: setting)) }
+      }
+      await #expect(throws: SQLiteError.connectionSetting(sql: setting)) {
+        _ = try await db.write { tx in try tx.rows(SQL(trusted: setting)) }
+      }
+      await #expect(throws: SQLiteError.connectionSetting(sql: setting)) {
+        _ = try await db.read { tx in try tx.rows(SQL(trusted: setting)) }
+      }
+      let behind = "SELECT 1 AS \"x\"; " + setting
+      await #expect(throws: SQLiteError.severalStatements(sql: behind)) {
+        _ = try await db.read { tx in try tx.rows(SQL(trusted: behind)) }
+      }
+      #expect(try await db.write { tx in try settings(tx) } == writerBefore)
+      #expect(try await db.read { tx in try settings(tx) } == readerBefore)
+      // what a body reads or does with an argument stays
+      let columns = try await db.read { tx in try tx.rows("PRAGMA table_info(\"t\")").count }
+      #expect(columns == 1)
+      try await db.write { tx in try tx.execute("PRAGMA defer_foreign_keys = ON") }
+    }
+  }
+
+  @Test func textHoldingANULIsRefusedNotCut() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let cut = "INSERT INTO \"t\" (\"x\") VALUES (1)\u{0}; INSERT INTO \"t\" (\"x\") VALUES (2)"
+      await #expect(throws: SQLiteError.nulInSQL(sql: cut)) {
+        try await db.write { tx in try tx.execute(SQL(trusted: cut)) }
       }
       #expect(try await count(db) == 0)
     }
@@ -198,6 +276,11 @@ import Testing
       await #expect(throws: SQLiteError.writeInRead(sql: sql.text)) {
         _ = try await db.read { tx in try tx.rows(sql) }
       }
+      // a write that returns no rows is told it writes, not to call execute, which a read lacks
+      let delete: SQL = "DELETE FROM \"t\""
+      await #expect(throws: SQLiteError.writeInRead(sql: delete.text)) {
+        _ = try await db.read { tx in try tx.rows(delete) }
+      }
       #expect(try await count(db) == 0)
     }
   }
@@ -280,6 +363,40 @@ import Testing
       _ = try SQLiteDatabase(path: ":memory:")
     }
     #expect(throws: SQLiteError.noFile(path: "")) { _ = try SQLiteDatabase(path: "") }
+  }
+
+  @Test func aFileThatCannotBeOpenedIsNamed() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "no-such-folder/test.db").path
+      let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      guard case .cannotOpen(path, let failure) = refused else {
+        Issue.record("\(String(describing: refused))")
+        return
+      }
+      #expect(failure.code == 14)
+      #expect(refused?.description.contains(path) == true)
+    }
+  }
+
+  @Test func theOpeningCallersUseHasFourReadersAndWaitsTenSeconds() async throws {
+    try await withScratch { folder in
+      let db = try SQLiteDatabase(path: folder.appending(path: "test.db").path)
+      let waits = try await [
+        db.write { tx in try tx.row("PRAGMA busy_timeout")?["timeout"] as Int64? },
+        db.read { tx in try tx.row("PRAGMA busy_timeout")?["timeout"] as Int64? },
+      ]
+      #expect(waits == [10_000, 10_000])
+      // four reads hold a reader each; the fifth waits for one
+      let latch = Latch()
+      let holders = (0..<4).map { _ in Task { try await db.read { _ in try latch.hold() } } }
+      for _ in 0..<4 { try await latch.waitEntered() }
+      let fifth = Task { try await db.read { _ in } }
+      while db.queuedReads == 0, !Task.isCancelled { await Task.yield() }
+      #expect(db.queuedReads == 1)
+      for _ in 0..<4 { latch.release() }
+      for holder in holders { try await holder.value }
+      try await fifth.value
+    }
   }
 
   @Test func eachConnectionIsConfiguredAsStated() async throws {

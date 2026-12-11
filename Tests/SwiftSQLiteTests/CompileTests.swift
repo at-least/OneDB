@@ -117,7 +117,7 @@ func compile(_ body: String, in folder: URL) throws -> Compiled {
       enum Kind: String { case a }
       _ = try await db.read { tx in try tx.rows("SELECT 1 AS x WHERE 'a' = \\(Kind.a)") }
       """,
-      "interpolate this value's rawValue"
+      "convert this value to one of them (an enum's or an id's rawValue"
     ),
     (
       "an execute in a read",
@@ -127,14 +127,28 @@ func compile(_ body: String, in folder: URL) throws -> Compiled {
     (
       "a type of the caller's own bound",
       """
-      struct Mine: SQLiteConvertible {
-        var sqliteValue: SQLiteValue { .integer(1) }
-        init?(sqliteValue: SQLiteValue) {}
-        static var sqliteTypeName: String { "Mine" }
-        static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
+      struct Mine: SQLiteConvertible {}
+      """,
+      "cannot find type 'SQLiteConvertible' in scope"
+    ),
+    (
+      "a column read as a type outside the closed set",
+      """
+      enum Lane: String { case draft }
+      _ = try await db.read { tx in
+        let lane: Lane = try tx.rows("SELECT 'draft' AS lane")[0]["lane"]
+        return lane == .draft
       }
       """,
-      "'SQLiteClosedSet' initializer is inaccessible"
+      "read it into one of them and convert (an enum's or an id's init(rawValue:))"
+    ),
+    (
+      "a String made SQL through the literal's initializer",
+      """
+      let built = "DELETE FROM t WHERE x = " + String(1)
+      _ = SQL(stringLiteral: built)
+      """,
+      "cannot convert value of type 'String' to expected argument type 'StaticString'"
     ),
   ]
 

@@ -16,10 +16,14 @@ newest=$(curl -sS -m 60 https://sqlite.org/download.html 2>/dev/null |
 commit=$(timeout 120 git ls-remote --tags --refs "$mirror" "version-$version" 2>/dev/null | cut -f 1)
 known="?"
 if [ -n "$commit" ]; then
-  answer=$(curl -sS -m 60 -X POST https://api.osv.dev/v1/query -H 'Content-Type: application/json' \
+  answer=$(curl -sS --fail -m 60 -X POST https://api.osv.dev/v1/query -H 'Content-Type: application/json' \
     -d "{\"commit\": \"$commit\"}") || answer=
   known=$(printf '%s' "$answer" |
-    python3 -I -c 'import json, sys; print(" ".join(v["id"] for v in json.load(sys.stdin).get("vulns", [])))' \
+    python3 -I -c 'import json, sys
+answer = json.load(sys.stdin)
+# OSV answers {} for none known; anything else without "vulns" is an error, not "none"
+assert isinstance(answer, dict) and set(answer) <= {"vulns", "next_page_token"}, answer
+print(" ".join(v["id"] for v in answer.get("vulns", [])))' \
       2>/dev/null) || known="?"
 fi
 

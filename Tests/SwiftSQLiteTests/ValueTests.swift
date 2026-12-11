@@ -1,15 +1,16 @@
 // Values in and out: GRDB's date form both ways, typed reads that refuse what does not fit, binds of every kind.
 import Foundation
-import SwiftSQLite
 import Testing
 
-/// muse's time column: TEXT holding exactly GRDB's form (SPEC 4.1).
+@testable import SwiftSQLite
+
+/// A time column as a schema would constrain it: TEXT holding exactly the stored form.
 let timeTable: SQL = """
   CREATE TABLE "times" ("at" TEXT NOT NULL CHECK (strftime('%Y-%m-%d %H:%M:%f', "at") IS "at")) STRICT
   """
 
 @Suite struct ValueTests {
-  /// Every line of the goldens, made by GRDB 7.12.1 (the generator is the stage's notes, grdb-dates/): a Date's bits,
+  /// Every line of the goldens, made by GRDB 7.12.1: a Date's bits,
   /// GRDB's text for it, and the bits of the Date GRDB reads back from that text.
   @Test func aDateIsWrittenAndReadAsGRDBDoes() throws {
     let url = try #require(
@@ -31,7 +32,7 @@ let timeTable: SQL = """
     #expect(read == 0, "texts read back otherwise than GRDB")
   }
 
-  @Test func aStoredTimePassesMuseCheckAndReadsBackEqual() async throws {
+  @Test func aStoredTimePassesAColumnsCheckOfItsFormAndReadsBackEqual() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let made = try #require(Date(sqliteValue: .text("2026-12-11 14:40:00.123")))
@@ -62,13 +63,14 @@ let timeTable: SQL = """
     #expect(Date(sqliteValue: .integer(1_797_000_000)) == nil)
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      // muse's CHECK refuses the text, and a table without it gives it to a read, which refuses it as a Date
-      await #expect(throws: SQLiteError.self) {
+      // the column's CHECK refuses the text, and a table without it gives it to a read, which refuses it as a Date
+      let refused = await #expect(throws: SQLiteError.self) {
         try await db.write { tx in
           try tx.execute(timeTable)
           try tx.execute("INSERT INTO \"times\" (\"at\") VALUES ('2026-12-11T14:40:00.123Z')")
         }
       }
+      if case .constraint = refused {} else { Issue.record("\(String(describing: refused))") }
       try await db.write { tx in
         try tx.execute("CREATE TABLE \"loose\" (\"at\" TEXT NOT NULL) STRICT")
         try tx.execute("INSERT INTO \"loose\" (\"at\") VALUES ('2026-12-11T14:40:00.123Z')")

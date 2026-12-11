@@ -1,29 +1,48 @@
 // One sqlite3 handle: opened, configured, and used by one thread at a time (its lane's, after the opener's). Every
-// statement is prepared for its call and finalized after it: muse writes id lists into its SQL, so a cache keyed by the
-// text would grow with every distinct list (the trial measured 220 MB of it).
+// statement is prepared for its call and finalized after it: nothing is kept between calls, so nothing grows with the
+// number of distinct statements a program writes.
 import CSwiftSQLite
 import Foundation
 
-/// Lets transaction control through only while the package itself runs it; a body's BEGIN, COMMIT, ROLLBACK, SAVEPOINT
-/// or RELEASE is denied at prepare, before anything runs.
+/// Lets transaction control and connection settings through only while the package itself runs them; a body's
+/// BEGIN, COMMIT, ROLLBACK, SAVEPOINT or RELEASE, its PRAGMA that sets, its ATTACH and DETACH are denied at prepare,
+/// before anything runs (SQLite sets a flag PRAGMA while it parses, so a later refusal would come too late).
 final class Authorizer {
   var allowControl = false
   var deniedControl = false
+  var deniedSetting = false
 }
+
+/// The PRAGMAs a body may give an argument: the two it sets, and those whose argument names what to read or do.
+private let pragmasWithArgument: Set<String> = [
+  "user_version", "defer_foreign_keys", "table_info", "table_xinfo", "table_list", "index_list",
+  "index_info", "index_xinfo", "foreign_key_list", "foreign_key_check", "integrity_check",
+  "quick_check", "wal_checkpoint", "optimize", "incremental_vacuum",
+]
 
 private let authorize:
   @convention(c) (
     UnsafeMutableRawPointer?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
     UnsafePointer<CChar>?,
     UnsafePointer<CChar>?
-  ) -> Int32 = { box, action, _, _, _, _ in
-    guard action == SQLITE_TRANSACTION || action == SQLITE_SAVEPOINT, let box else {
-      return SQLITE_OK
-    }
+  ) -> Int32 = { box, action, name, argument, _, _ in
+    guard let box else { return SQLITE_OK }
     let authorizer = Unmanaged<Authorizer>.fromOpaque(box).takeUnretainedValue()
     if authorizer.allowControl { return SQLITE_OK }
-    authorizer.deniedControl = true
-    return SQLITE_DENY
+    switch action {
+    case SQLITE_TRANSACTION, SQLITE_SAVEPOINT:
+      authorizer.deniedControl = true
+      return SQLITE_DENY
+    case SQLITE_PRAGMA:
+      guard argument != nil, let name else { return SQLITE_OK }
+      if pragmasWithArgument.contains(String(cString: name).lowercased()) { return SQLITE_OK }
+      authorizer.deniedSetting = true
+      return SQLITE_DENY
+    case SQLITE_ATTACH, SQLITE_DETACH:
+      authorizer.deniedSetting = true
+      return SQLITE_DENY
+    default: return SQLITE_OK
+    }
   }
 
 /// A rowid no row has: what `insert` sets as the last inserted before its statement, to know that it inserted one.
@@ -45,7 +64,8 @@ final class Connection: @unchecked Sendable {
     guard rc == SQLITE_OK, let opened else {
       let message = opened.map { String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
       sqlite3_close_v2(opened)
-      throw .failed(SQLiteFailure(code: rc & 0xff, extendedCode: rc, message: message, sql: ""))
+      throw .cannotOpen(
+        path: path, SQLiteFailure(code: rc & 0xff, extendedCode: rc, message: message, sql: ""))
     }
     handle = opened
     let box = Unmanaged.passUnretained(authorizer).toOpaque()
@@ -69,10 +89,6 @@ final class Connection: @unchecked Sendable {
 
   var inTransaction: Bool { sqlite3_get_autocommit(handle) == 0 }
 
-  var lastInsertedRowID: Int64 { sqlite3_last_insert_rowid(handle) }
-
-  var changes: Int { Int(sqlite3_changes64(handle)) }
-
   /// Runs the package's own statement (BEGIN, COMMIT, ROLLBACK, a PRAGMA with no answer read).
   func control(_ sql: String) throws(SQLiteError) {
     authorizer.allowControl = true
@@ -86,6 +102,8 @@ final class Connection: @unchecked Sendable {
 
   /// A PRAGMA's one TEXT answer.
   func pragma(_ sql: String) throws(SQLiteError) -> String {
+    authorizer.allowControl = true
+    defer { authorizer.allowControl = false }
     let statement = try prepare(sql)
     defer { sqlite3_finalize(statement) }
     let rc = sqlite3_step(statement)
@@ -99,7 +117,9 @@ final class Connection: @unchecked Sendable {
   /// of it, so no connection goes back to its lane inside a transaction.
   func rollbackIfOpen() {
     guard inTransaction else { return }
+    // a ROLLBACK's own failure still ends the transaction; one that did not would hand the next call an open one
     try? control("ROLLBACK")
+    precondition(!inTransaction, "SQLite kept a transaction open after ROLLBACK")
   }
 
   /// Runs one statement that returns no rows; the rows it changed itself. SQLite's count stays an earlier
@@ -133,15 +153,11 @@ final class Connection: @unchecked Sendable {
   }
 
   /// Prepares one statement and checks it as its call would, running nothing.
-  func prepareOnly(_ sql: String, returnsRows: Bool, interpolatedValues: Int) throws(SQLiteError) {
+  func prepareOnly(_ sql: String, returnsRows: Bool?, interpolatedValues: Int) throws(SQLiteError) {
     let statement = try prepare(sql)
     defer { sqlite3_finalize(statement) }
-    let parameters = Int(sqlite3_bind_parameter_count(statement))
-    guard parameters == 0 else {
-      throw .bindCount(
-        sql: sql, parameters: parameters + interpolatedValues, binds: interpolatedValues)
-    }
-    guard (sqlite3_column_count(statement) > 0) == returnsRows else {
+    try checkParameters(statement, values: interpolatedValues, sql)
+    if let returnsRows, (sqlite3_column_count(statement) > 0) != returnsRows {
       throw .wrongCall(sql: sql, returnsRows: !returnsRows)
     }
   }
@@ -152,9 +168,9 @@ final class Connection: @unchecked Sendable {
   ) throws(SQLiteError) -> [SQLiteRow] {
     let statement = try prepare(sql)
     defer { sqlite3_finalize(statement) }
+    if readOnly && sqlite3_stmt_readonly(statement) == 0 { throw .writeInRead(sql: sql) }
     let count = sqlite3_column_count(statement)
     guard count > 0 else { throw .wrongCall(sql: sql, returnsRows: false) }
-    if readOnly && sqlite3_stmt_readonly(statement) == 0 { throw .writeInRead(sql: sql) }
     try bind(statement, binds, sql)
     let columns = Columns(
       sql: sql, names: (0..<count).map { String(cString: sqlite3_column_name(statement, $0)) })
@@ -170,41 +186,54 @@ final class Connection: @unchecked Sendable {
 
   /// The one statement of `sql`; refuses a second, and none.
   private func prepare(_ sql: String) throws(SQLiteError) -> OpaquePointer {
-    let bytes = Array(sql.utf8)
-    let buffer = UnsafeMutableBufferPointer<CChar>.allocate(capacity: bytes.count + 1)
-    defer { buffer.deallocate() }
-    for (i, byte) in bytes.enumerated() { buffer[i] = CChar(bitPattern: byte) }
-    buffer[bytes.count] = 0
-    guard let base = buffer.baseAddress else { throw failure(SQLITE_NOMEM, sql) }
-    var statement: OpaquePointer?
-    var tail: UnsafePointer<CChar>?
+    let text = sql.utf8CString
+    guard !text.dropLast().contains(0) else { throw .nulInSQL(sql: sql) }
     authorizer.deniedControl = false
-    let rc = sqlite3_prepare_v3(handle, base, Int32(bytes.count + 1), 0, &statement, &tail)
-    guard rc == SQLITE_OK else {
-      if authorizer.deniedControl { throw .transactionControl(sql: sql) }
-      throw failure(rc, sql)
-    }
-    guard let statement else { throw .noStatement(sql: sql) }
-    if let tail, tail.pointee != 0 {
-      // what follows the first statement: nothing but blanks, semicolons and comments may
-      var next: OpaquePointer?
-      let tailRC = sqlite3_prepare_v3(handle, tail, -1, 0, &next, nil)
-      if tailRC != SQLITE_OK || next != nil {
-        sqlite3_finalize(next)
-        sqlite3_finalize(statement)
-        throw .severalStatements(sql: sql)
+    authorizer.deniedSetting = false
+    let prepared: Result<OpaquePointer, SQLiteError> = text.withUnsafeBufferPointer { buffer in
+      var statement: OpaquePointer?
+      var tail: UnsafePointer<CChar>?
+      let rc = sqlite3_prepare_v3(
+        handle, buffer.baseAddress, Int32(buffer.count), 0, &statement, &tail)
+      guard rc == SQLITE_OK else {
+        if authorizer.deniedControl { return .failure(.transactionControl(sql: sql)) }
+        if authorizer.deniedSetting { return .failure(.connectionSetting(sql: sql)) }
+        return .failure(failure(rc, sql))
       }
+      guard let statement else { return .failure(.noStatement(sql: sql)) }
+      if let tail, tail.pointee != 0 {
+        // what follows the first statement: nothing but blanks, semicolons and comments may
+        var next: OpaquePointer?
+        let tailRC = sqlite3_prepare_v3(handle, tail, -1, 0, &next, nil)
+        if tailRC != SQLITE_OK || next != nil {
+          sqlite3_finalize(next)
+          sqlite3_finalize(statement)
+          return .failure(.severalStatements(sql: sql))
+        }
+      }
+      return .success(statement)
     }
-    return statement
+    return try prepared.get()
+  }
+
+  /// The statement's parameters are the `values` interpolated, one unnamed `?` each: a named or numbered one was
+  /// written by hand, and could stand for an interpolated value's place.
+  private func checkParameters(_ statement: OpaquePointer, values: Int, _ sql: String)
+    throws(SQLiteError)
+  {
+    let parameters = Int(sqlite3_bind_parameter_count(statement))
+    guard parameters == values else {
+      throw .bindCount(sql: sql, parameters: parameters, binds: values)
+    }
+    for n in 0..<Int32(parameters) where sqlite3_bind_parameter_name(statement, n + 1) != nil {
+      throw .bindCount(sql: sql, parameters: parameters + 1, binds: values)
+    }
   }
 
   private func bind(_ statement: OpaquePointer, _ binds: [(any SQLiteConvertible)?], _ sql: String)
     throws(SQLiteError)
   {
-    let parameters = Int(sqlite3_bind_parameter_count(statement))
-    guard parameters == binds.count else {
-      throw .bindCount(sql: sql, parameters: parameters, binds: binds.count)
-    }
+    try checkParameters(statement, values: binds.count, sql)
     let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     for (i, bind) in binds.enumerated() {
       let n = Int32(i + 1)

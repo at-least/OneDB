@@ -55,6 +55,8 @@ public final class SQLiteDatabase: Sendable {
       do {
         let value = try body(tx)
         tx.end()
+        // a body that caught the error SQLite rolled back on has nothing left to commit
+        guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: "COMMIT") }
         // a COMMIT that fails (a deferred foreign key) leaves the transaction open: the catch rolls it back
         try connection.control("COMMIT")
         return value
@@ -132,9 +134,9 @@ public final class SQLiteWriteTx: SQLiteReadTx {
   }
 
   /// SwiftSQLiteCheck's way in: prepares `sql` as a call that returns rows (`rows`, `row`) or none (`execute`,
-  /// `insert`) would, with every refusal of such a call, and runs nothing. `interpolatedValues` is how many values
-  /// its literal interpolates, written in `sql` as NULL.
-  package func prepareOnly(_ sql: String, returnsRows: Bool, interpolatedValues: Int)
+  /// `insert`) would, with every refusal of such a call, and runs nothing; with `returnsRows` nil, as either.
+  /// `interpolatedValues` is how many values its literal interpolates, each written in `sql` as the `?` a call writes.
+  package func prepareOnly(_ sql: String, returnsRows: Bool?, interpolatedValues: Int)
     throws(SQLiteError)
   {
     try open(sql).prepareOnly(sql, returnsRows: returnsRows, interpolatedValues: interpolatedValues)

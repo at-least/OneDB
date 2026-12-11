@@ -9,7 +9,6 @@ let strict: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
 let package = Package(
   name: "swift-sqlite",
-  // as muse's app and server: macOS 26 and iOS 26
   platforms: [.macOS("26.0"), .iOS("26.0")],
   products: [
     .library(name: "SwiftSQLite", targets: ["SwiftSQLite"]),

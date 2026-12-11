@@ -60,6 +60,36 @@ import Testing
     }
   }
 
+  @Test func aListComparesItsValuesAsTheyAreWithNoConversionToTheColumnsType() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let found = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"codes\" (\"code\" TEXT NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"codes\" (\"code\") VALUES ('1')")
+        let digits: [Int64] = [1]
+        return [
+          try tx.rows("SELECT \"code\" FROM \"codes\" WHERE \"code\" IN (1)").count,
+          try tx.rows("SELECT \"code\" FROM \"codes\" WHERE \"code\" IN (\(digits))").count,
+          try tx.rows("SELECT \"code\" FROM \"codes\" WHERE \"code\" IN (\(["1"]))").count,
+        ]
+      }
+      // a written list is converted to the column's type; a bound list is not, so a list is given in that type
+      #expect(found == [1, 0, 1])
+    }
+  }
+
+  @Test func aNaNIsRefusedNotStoredAsNULL() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      await #expect(throws: SQLiteError.notANumber) {
+        try await db.write { tx in
+          try tx.execute("CREATE TABLE \"reals\" (\"r\" REAL) STRICT")
+          try tx.execute("INSERT INTO \"reals\" (\"r\") VALUES (\(Double.nan))")
+        }
+      }
+    }
+  }
+
   @Test func anIdentifierIsQuotedAndItsQuoteDoubled() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

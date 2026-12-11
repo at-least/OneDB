@@ -13,8 +13,8 @@ trap 'rm -rf "$work"' EXIT
 
 curl -sS -m 60 -o "$work/download.html" https://sqlite.org/download.html
 # PRODUCT,<version>,<year>/sqlite-amalgamation-<n>.zip,<size>,<sha3-256>
-line=$(grep -E '^PRODUCT,[0-9.]+,[0-9]{4}/sqlite-amalgamation-[0-9]+\.zip,' "$work/download.html")
-[ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ] || { echo "the download page lists no one amalgamation" >&2; exit 1; }
+line=$(grep -E '^PRODUCT,[0-9.]+,[0-9]{4}/sqlite-amalgamation-[0-9]+\.zip,' "$work/download.html" || true)
+[ -n "$line" ] && [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ] || { echo "the download page lists no one amalgamation" >&2; exit 1; }
 IFS=, read -r _ version path size sha3 <<<"$line"
 url=https://sqlite.org/$path
 mkdir "$work/zip"
@@ -40,7 +40,8 @@ cp "$from/sqlite3.h" "$c/include/sqlite3.h"
 cat >"$root/Tests/SwiftSQLiteTests/Pinned.swift" <<EOF
 // Written by scripts/update-sqlite.sh: the SQLite release vendored, as its sqlite3.h names it.
 let pinnedVersion = "$version"
-let pinnedSourceID = "$source_id"
+let pinnedSourceID =
+  "$source_id"
 EOF
 
 # NOTICE: the SQLite section is rewritten, the rest kept
