@@ -72,6 +72,19 @@ public final class SQLiteDatabase: Sendable {
     }
   }
 
+  /// Rebuilds the file without the pages its deleted rows left free, so that it takes the space its rows need: what
+  /// follows a large deletion. SQLite runs VACUUM in no transaction, so no body can; it runs here on the writer
+  /// connection, in its turn among the writes, and needs free disk space of about the file's size while it runs.
+  /// Reads go on beside it. The file is its new size once the log has been copied into it, which is tried before
+  /// this returns and waits for no read under way: with one, the size follows at a later write.
+  public func vacuum() async throws {
+    try await writer.perform { connection in
+      try connection.control("VACUUM")
+      // the rebuilt pages are in the log until a checkpoint; its answer says whether a read held it back
+      _ = try connection.pragma("PRAGMA wal_checkpoint(TRUNCATE)")
+    }
+  }
+
   private static func write<T>(
     on connection: Connection, checkingForeignKeys: Bool, _ body: (SQLiteWriteTx) throws -> T
   ) throws -> T {

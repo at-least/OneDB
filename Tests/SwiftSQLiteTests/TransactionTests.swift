@@ -336,6 +336,48 @@ import Testing
     }
   }
 
+  /// After a large deletion the file keeps its size until it is rebuilt; a body cannot do that, and is told who can.
+  @Test func vacuumGivesBackTheSpaceOfDeletedRowsAndKeepsTheRest() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "test.db").path
+      func size() throws -> Int64 {
+        try #require(try FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)
+          .int64Value
+      }
+      // filled, emptied and closed: the log is copied into the file and gone, as after a long run
+      do {
+        let filled = try await freshDatabase(folder)
+        try await filled.write { tx in
+          try tx.execute(
+            "CREATE TABLE \"big\" (\"id\" INTEGER PRIMARY KEY, \"body\" TEXT NOT NULL) STRICT")
+          let body = String(repeating: "x", count: 4000)
+          for _ in 0..<500 { try tx.execute("INSERT INTO \"big\" (\"body\") VALUES (\(body))") }
+        }
+        try await filled.write { tx in try tx.execute("DELETE FROM \"big\" WHERE \"id\" > 3") }
+      }
+      try await until { !FileManager.default.fileExists(atPath: path + "-wal") }
+      #expect(try size() > 1_000_000)
+      let db = try await freshDatabase(folder)
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute("VACUUM") }
+      }
+      #expect(refused?.description.hasSuffix("; call db.vacuum() outside any write") == true)
+      try await db.vacuum()
+      let rebuilt = try size()
+      #expect(rebuilt < 100_000, "the file still holds the deleted rows' pages: \(rebuilt) bytes")
+      let kept: [Int64] = try await db.read { tx in
+        try tx.rows("SELECT \"id\" FROM \"big\" ORDER BY \"id\"").map { try $0["id"] }
+      }
+      #expect(kept == [1, 2, 3])
+      // the writer goes on as before, its kept statements good
+      try await db.write { tx in try tx.execute("INSERT INTO \"big\" (\"body\") VALUES ('y')") }
+      let after: Int64? = try await db.read { tx in
+        try tx.row("SELECT count(*) AS \"n\" FROM \"big\"")?["n"]
+      }
+      #expect(after == 4)
+    }
+  }
+
   /// A reference SQLite cannot check (its parent column is no key) fails the check before the commit, and the error
   /// names that check, not a statement the caller never wrote.
   @Test func aReferenceThatCannotBeCheckedIsNamedAsTheChecksFailure() async throws {

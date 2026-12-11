@@ -91,6 +91,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           || f.message == "parameters are not allowed in views"
           ? "; the body of a trigger or a view takes no value: write an integer there as \\(literal:), any other in the SQL itself"
           : "")
+        + (f.message.hasPrefix("cannot VACUUM") ? "; call db.vacuum() outside any write" : "")
         + (f.code == 6
           ? "; this statement cannot run inside a transaction, which every body is" : "")
     case .noStatement(let sql):
