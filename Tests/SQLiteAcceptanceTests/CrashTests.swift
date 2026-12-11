@@ -2,6 +2,7 @@
 import Dispatch
 import Foundation
 import SQLite
+import TestSupport
 import Testing
 
 #if canImport(Glibc)

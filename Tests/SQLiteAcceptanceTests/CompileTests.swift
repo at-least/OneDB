@@ -2,6 +2,7 @@
 // value leaving its body. Each planted file is compiled as a user of the built module would, to SIL, where Swift's
 // region isolation runs (a typecheck alone would pass the escapes), beside a control the same command builds.
 import Foundation
+import TestSupport
 import Testing
 
 // The plants are compiled by a process this test starts (swiftc): iOS has no Process, so none of this is built there.

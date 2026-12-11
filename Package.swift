@@ -39,8 +39,17 @@ let package = Package(
     // a child the crash test starts and kills mid-transaction
     .executableTarget(
       name: "SQLiteCrashChild", dependencies: ["SQLite"], swiftSettings: strict),
+    // what both test targets share, through the public API alone
+    .target(
+      name: "TestSupport", dependencies: ["SQLite"], path: "Tests/TestSupport",
+      swiftSettings: strict),
+    // acceptance: in and out through the public API alone (`import SQLite`, so the compiler refuses an internal)
     .testTarget(
-      name: "SQLiteTests", dependencies: ["SQLite", "CSQLite"],
+      name: "SQLiteAcceptanceTests", dependencies: ["SQLite", "TestSupport"],
+      swiftSettings: strict),
+    // unit: what needs an internal (`@testable import SQLite`) or SQLite's C API
+    .testTarget(
+      name: "SQLiteTests", dependencies: ["SQLite", "CSQLite", "TestSupport"],
       resources: [.copy("Goldens")],
       swiftSettings: strict),
   ]
