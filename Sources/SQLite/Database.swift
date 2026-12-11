@@ -33,9 +33,9 @@ public final class SQLiteDatabase: Sendable {
   }
 
   /// Calls waiting for the writer and for a reader: the tests' way to know a call is queued.
-  var queuedWrites: Int { writer.queued }
-  var queuedReads: Int { readers.queued }
-  var readerCount: Int { readers.threads }
+  var queuedWrites: Int { writer.queuedCount }
+  var queuedReads: Int { readers.queuedCount }
+  var readerCount: Int { readers.threadCount }
 
   /// The connections close once the last call has returned.
   deinit {
@@ -190,7 +190,7 @@ public class SQLiteReadTx {
   func end() { connection = nil }
 
   /// The connection, while the transaction is open.
-  func open(_ sql: String) throws(SQLiteError) -> Connection {
+  func connection(for sql: String) throws(SQLiteError) -> Connection {
     guard let connection else { throw .transactionEnded }
     guard connection.inTransaction else { throw .rolledBack(sql: sql) }
     return connection
@@ -198,15 +198,15 @@ public class SQLiteReadTx {
 
   /// Every row of one statement that returns rows.
   public func rows(_ sql: SQL) throws(SQLiteError) -> [SQLiteRow] {
-    try open(sql.text).rows(
-      sql.text, sql.binds, pieces: sql.pieces, readOnly: !writes, atMostOne: false)
+    try connection(for: sql.text).rows(
+      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: !writes, atMostOne: false)
   }
 
   /// The one row of a statement that returns at most one, or nil; a second row is refused (`severalRows`), never
   /// dropped.
   public func row(_ sql: SQL) throws(SQLiteError) -> SQLiteRow? {
-    try open(sql.text).rows(
-      sql.text, sql.binds, pieces: sql.pieces, readOnly: !writes, atMostOne: true
+    try connection(for: sql.text).rows(
+      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: !writes, atMostOne: true
     ).first
   }
 
@@ -239,7 +239,7 @@ public final class SQLiteWriteTx: SQLiteReadTx {
   /// into an Optional, a column that is NULL is nil too).
   @discardableResult
   public func execute(_ sql: SQL) throws(SQLiteError) -> Int {
-    try open(sql.text).execute(sql.text, sql.binds, pieces: sql.pieces)
+    try connection(for: sql.text).execute(sql.text, binding: sql.binds, pieces: sql.pieces)
   }
 
   /// A String is no statement. Without this, swiftc says only that a String is no SQL, and `SQL(trusted:)` is the

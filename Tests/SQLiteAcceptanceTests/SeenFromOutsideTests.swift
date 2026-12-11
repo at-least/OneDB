@@ -67,7 +67,11 @@ extension ValueTests {
         let refused = #expect(throws: SQLiteError.self, "\(text) read as a Date") {
           _ = try row["at"] as Date
         }
-        if case .mismatch = refused {} else { Issue.record("\(String(describing: refused))") }
+        if case .mismatch = refused {
+        } else {
+          Issue.record(
+            "reading \(text) as a Date threw \(String(describing: refused)), want .mismatch")
+        }
       }
     }
   }
@@ -81,7 +85,9 @@ extension TransactionTests {
         try await db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: false) }
       }
       guard case .foreignKeyViolations(let left) = refused else {
-        Issue.record("\(String(describing: refused))")
+        Issue.record(
+          "the rebuild that copies no parent threw \(String(describing: refused)), want .foreignKeyViolations"
+        )
         return
       }
       #expect(left.map(\.table) == ["children"])
@@ -163,7 +169,9 @@ extension FileTests {
         FileManager.default.createFile(atPath: path, contents: Data(repeating: 0x21, count: 300)))
       let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
       guard case .cannotOpen(path, let failure) = refused else {
-        Issue.record("\(String(describing: refused))")
+        Issue.record(
+          "opening a file that is no database threw \(String(describing: refused)), want .cannotOpen with its path"
+        )
         return
       }
       #expect(failure.code == 26, "SQLITE_NOTADB")

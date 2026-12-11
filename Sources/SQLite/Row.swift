@@ -1,7 +1,8 @@
 // A result row, read by column name into a typed value.
 import Foundation
 
-/// The column names of one statement's result, shared by its rows.
+/// The column names of one statement's result, shared by its rows: a class, so that each row holds one reference to
+/// them and not a copy of its four fields.
 final class Columns: Sendable {
   let sql: String
   let names: [String]

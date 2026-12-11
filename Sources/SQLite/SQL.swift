@@ -96,15 +96,15 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     /// Its values are compared as they are, with no conversion to the column's type as a written list gets: a list
     /// of integers finds nothing in a TEXT column holding their digits.
     public mutating func appendInterpolation(_ values: [Int64]) {
-      list("[" + values.map { String($0) }.joined(separator: ",") + "]")
+      appendList("[" + values.map { String($0) }.joined(separator: ",") + "]")
     }
 
     /// A list of strings, for `IN (\(names))`: as the list of integers.
     public mutating func appendInterpolation(_ values: [String]) {
-      list("[" + values.map(jsonString).joined(separator: ",") + "]")
+      appendList("[" + values.map(jsonString).joined(separator: ",") + "]")
     }
 
-    private mutating func list(_ json: String) {
+    private mutating func appendList(_ json: String) {
       write("SELECT \"value\" FROM json_each(")
       bind(json)
       write(")")
@@ -131,7 +131,6 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   }
 }
 
-/// `value` as a JSON string.
 private func jsonString(_ value: String) -> String {
   var out = "\""
   for scalar in value.unicodeScalars {

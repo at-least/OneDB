@@ -129,7 +129,7 @@ extension Date: SQLiteConvertible {
 }
 
 /// GRDB's stored form of a Date, in integer arithmetic (the proleptic Gregorian calendar, which GRDB's agrees with
-/// from 1583 on): the goldens Tests/SQLiteTests/Goldens/grdb-dates.tsv are GRDB 7.12.1's own text and read-back.
+/// from 1583 on): the goldens Tests/TestSupport/Goldens/grdb-dates.tsv are GRDB 7.12.1's own text and read-back.
 enum StoredTime {
   /// Milliseconds since 1970 of 1601-01-01 00:00:00.000 and 9999-12-31 23:59:59.999.
   static let first: Int64 = -11_644_473_600_000
@@ -144,40 +144,44 @@ enum StoredTime {
     let ms = Int64(scaled)
     let (dayCount, msOfDay) = ms.quotientAndRemainder(dividingBy: 86_400_000)
     let (days, inDay) = msOfDay < 0 ? (dayCount - 1, msOfDay + 86_400_000) : (dayCount, msOfDay)
-    let (year, month, day) = civil(days)
+    let (year, month, day) = civilFromDays(days)
     let bytes =
-      digits(year, 4) + [45] + digits(month, 2) + [45] + digits(day, 2) + [32]
-      + digits(inDay / 3_600_000, 2) + [58] + digits(inDay / 60_000 % 60, 2) + [58]
-      + digits(inDay / 1000 % 60, 2) + [46] + digits(inDay % 1000, 3)
+      digits(year, count: 4) + [45] + digits(month, count: 2) + [45] + digits(day, count: 2) + [32]
+      + digits(inDay / 3_600_000, count: 2) + [58] + digits(inDay / 60_000 % 60, count: 2) + [58]
+      + digits(inDay / 1000 % 60, count: 2) + [46] + digits(inDay % 1000, count: 3)
     return String(decoding: bytes, as: UTF8.self)
   }
 
   static func date(_ text: String) -> Date? {
-    let u = Array(text.utf8)
-    guard u.count == 23, u[4] == 45, u[7] == 45, u[10] == 32, u[13] == 58, u[16] == 58, u[19] == 46
+    let bytes = Array(text.utf8)
+    guard bytes.count == 23, bytes[4] == 45, bytes[7] == 45, bytes[10] == 32, bytes[13] == 58,
+      bytes[16] == 58, bytes[19] == 46
     else {
       return nil
     }
-    func number(_ from: Int, _ to: Int) -> Int64? {
+    func number(at places: Range<Int>) -> Int64? {
       var value: Int64 = 0
-      for byte in u[from..<to] {
+      for byte in bytes[places] {
         guard byte >= 48, byte <= 57 else { return nil }
         value = value * 10 + Int64(byte - 48)
       }
       return value
     }
-    guard let year = number(0, 4), let month = number(5, 7), let day = number(8, 10),
-      let hour = number(11, 13),
-      let minute = number(14, 16), let second = number(17, 19), let milli = number(20, 23),
-      year >= 1601, (1...12).contains(month), day >= 1, day <= daysIn(month, year), hour < 24,
+    guard let year = number(at: 0..<4), let month = number(at: 5..<7), let day = number(at: 8..<10),
+      let hour = number(at: 11..<13),
+      let minute = number(at: 14..<16), let second = number(at: 17..<19),
+      let milli = number(at: 20..<23),
+      year >= 1601, (1...12).contains(month), day >= 1, day <= daysIn(month, of: year), hour < 24,
       minute < 60,
       second < 60
     else { return nil }
-    let ms = (days(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second) * 1000 + milli
+    let ms =
+      (daysFromCivil(year: year, month: month, day: day) * 86_400 + hour * 3600 + minute * 60
+        + second) * 1000 + milli
     return Date(timeIntervalSinceReferenceDate: Double(ms - secondsFrom1970To2001 * 1000) / 1000)
   }
 
-  private static func digits(_ value: Int64, _ count: Int) -> [UInt8] {
+  private static func digits(_ value: Int64, count: Int) -> [UInt8] {
     var out = [UInt8](repeating: 48, count: count)
     var rest = value
     for i in stride(from: count - 1, through: 0, by: -1) {
@@ -187,7 +191,7 @@ enum StoredTime {
     return out
   }
 
-  private static func daysIn(_ month: Int64, _ year: Int64) -> Int64 {
+  private static func daysIn(_ month: Int64, of year: Int64) -> Int64 {
     switch month {
     case 2: year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) ? 29 : 28
     case 4, 6, 9, 11: 30
@@ -196,7 +200,7 @@ enum StoredTime {
   }
 
   /// Days since 1970-01-01 of a civil date (H. Hinnant's days_from_civil).
-  private static func days(_ y0: Int64, _ m: Int64, _ d: Int64) -> Int64 {
+  private static func daysFromCivil(year y0: Int64, month m: Int64, day d: Int64) -> Int64 {
     let y = m <= 2 ? y0 - 1 : y0
     let era = (y >= 0 ? y : y - 399) / 400
     let yoe = y - era * 400
@@ -206,7 +210,7 @@ enum StoredTime {
   }
 
   /// The civil date of a day since 1970-01-01 (H. Hinnant's civil_from_days).
-  private static func civil(_ z0: Int64) -> (Int64, Int64, Int64) {
+  private static func civilFromDays(_ z0: Int64) -> (Int64, Int64, Int64) {
     let z = z0 + 719_468
     let era = (z >= 0 ? z : z - 146_096) / 146_097
     let doe = z - era * 146_097

@@ -52,13 +52,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case valueNotAParameter(sql: String, valueNumber: Int)
   /// `execute` was given a statement that returns rows, or `rows` or `row` one that returns none.
   case wrongCall(sql: String, returnsRows: Bool)
-  /// A read's statement would write.
   case writeInRead(sql: String)
   /// `row` found a second row.
   case severalRows(sql: String)
   /// A TEXT value of the result is not UTF-8: no String holds its bytes as they are.
   case notUTF8(column: String, sql: String)
-  /// No column of the result has the name read.
   case noSuchColumn(column: String, sql: String, columns: [String])
   /// More than one column of the result has the name read.
   case ambiguousColumn(column: String, sql: String)
@@ -78,28 +76,29 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// file, a file that will not go into WAL).
   case cannotOpen(path: String, SQLiteFailure)
 
+  /// - Complexity: O(n) in the columns or the violations the error holds.
   public var description: String {
     switch self {
-    case .busy(let f):
+    case .busy(let failure):
       // BEGIN IMMEDIATE is the package's, not a statement the caller wrote
-      f.sql == "BEGIN IMMEDIATE"
-        ? "the write could not start (\(f.extendedCode)): \(f.message); another connection, of this process or another, held this file's write lock past the busy timeout: call again, or end that connection's transaction"
-        : "SQLite is busy (\(f.extendedCode)): \(f.message), for \(quoted(f.sql)); another connection held the lock past the busy timeout"
-    case .constraint(let f):
-      f.sql == "COMMIT"
-        ? "SQLite refused the commit of this write by a constraint (\(f.extendedCode)): \(f.message); a row is left referring to a row that is not there, and nothing was committed"
-        : "SQLite refused by a constraint (\(f.extendedCode)): \(f.message), for \(quoted(f.sql))"
-    case .failed(let f):
-      "SQLite failed (\(f.extendedCode)): \(f.message), for \(quoted(f.sql))"
-        + (f.message.hasPrefix("near \":value")
+      failure.sql == "BEGIN IMMEDIATE"
+        ? "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock past the busy timeout: call again, or end that connection's transaction"
+        : "SQLite is busy (\(failure.extendedCode)): \(failure.message), for \(quoted(failure.sql)); another connection held the lock past the busy timeout"
+    case .constraint(let failure):
+      failure.sql == "COMMIT"
+        ? "SQLite refused the commit of this write by a constraint (\(failure.extendedCode)): \(failure.message); a row is left referring to a row that is not there, and nothing was committed"
+        : "SQLite refused by a constraint (\(failure.extendedCode)): \(failure.message), for \(quoted(failure.sql))"
+    case .failed(let failure):
+      "SQLite failed (\(failure.extendedCode)): \(failure.message), for \(quoted(failure.sql))"
+        + (failure.message.hasPrefix("near \":value")
           ? "; if a value stands there where SQLite takes no parameter, write a table's or column's name as \\(identifier:), an integer as \\(literal:)"
           : "")
-        + (f.message.hasSuffix("cannot use variables")
-          || f.message == "parameters are not allowed in views"
+        + (failure.message.hasSuffix("cannot use variables")
+          || failure.message == "parameters are not allowed in views"
           ? "; the body of a trigger or a view takes no value: write an integer there as \\(literal:), any other in the SQL itself"
           : "")
-        + (f.message.hasPrefix("cannot VACUUM") ? "; call db.vacuum() outside any write" : "")
-        + (f.code == 6
+        + (failure.message.hasPrefix("cannot VACUUM") ? "; call db.vacuum() outside any write" : "")
+        + (failure.code == 6
           ? "; this statement cannot run inside a transaction, which every body is" : "")
     case .noStatement(let sql):
       "no statement in \(quoted(sql)): give the call one SQL statement"
@@ -148,13 +147,13 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           "\(quoted($0.table)) rowid \($0.rowID.map(String.init) ?? "none") refers to \(quoted($0.parent))"
         }.joined(separator: "; ")
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
-    case .cannotOpen(let path, let f):
-      switch f.code {
-      case 21: "cannot open \(quoted(path)): \(f.message)"
+    case .cannotOpen(let path, let failure):
+      switch failure.code {
+      case 21: "cannot open \(quoted(path)): \(failure.message)"
       case 5:
-        "SQLite cannot open \(quoted(path)) (\(f.extendedCode)): \(f.message); another connection holds its lock for longer than the busy timeout"
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection holds its lock for longer than the busy timeout"
       default:
-        "SQLite cannot open \(quoted(path)) (\(f.extendedCode)): \(f.message); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
       }
     }
   }

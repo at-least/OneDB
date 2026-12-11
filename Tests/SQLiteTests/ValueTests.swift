@@ -69,7 +69,12 @@ let timeTable: SQL = """
           try tx.execute("INSERT INTO \"times\" (\"at\") VALUES ('2026-12-11T14:40:00.123Z')")
         }
       }
-      if case .constraint = refused {} else { Issue.record("\(String(describing: refused))") }
+      if case .constraint = refused {
+      } else {
+        Issue.record(
+          "the insert of a text that is no stored time threw \(String(describing: refused)), want .constraint"
+        )
+      }
       try await db.write { tx in
         try tx.execute("CREATE TABLE \"loose\" (\"at\" TEXT NOT NULL) STRICT")
         try tx.execute("INSERT INTO \"loose\" (\"at\") VALUES ('2026-12-11T14:40:00.123Z')")

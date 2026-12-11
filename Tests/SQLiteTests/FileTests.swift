@@ -8,7 +8,7 @@ import Testing
 @testable import SQLite
 
 /// Runs `sql` on a connection of the test's own, opened with `flags` and closed after; the first column of its rows.
-func elsewhere(_ path: String, _ flags: Int32, _ sql: String) throws -> [String] {
+func elsewhere(_ path: String, flags: Int32, sql: String) throws -> [String] {
   var handle: OpaquePointer?
   defer { sqlite3_close_v2(handle) }
   guard sqlite3_open_v2(path, &handle, flags, nil) == SQLITE_OK else {
@@ -36,7 +36,9 @@ func elsewhere(_ path: String, _ flags: Int32, _ sql: String) throws -> [String]
         FileManager.default.createFile(atPath: path, contents: Data(repeating: 0x21, count: 300)))
       let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
       guard case .cannotOpen(path, let failure) = refused else {
-        Issue.record("\(String(describing: refused))")
+        Issue.record(
+          "opening a file that is no database threw \(String(describing: refused)), want .cannotOpen with its path"
+        )
         return
       }
       #expect(failure.code == SQLITE_NOTADB)
@@ -60,7 +62,9 @@ func elsewhere(_ path: String, _ flags: Int32, _ sql: String) throws -> [String]
         _ = try SQLiteDatabase(path: path, readers: 1, busyTimeout: .milliseconds(20))
       }
       guard case .cannotOpen(path, let failure) = refused else {
-        Issue.record("\(String(describing: refused))")
+        Issue.record(
+          "opening a file another connection holds locked threw \(String(describing: refused)), want .cannotOpen with its path"
+        )
         return
       }
       #expect(failure.code == SQLITE_BUSY)
@@ -113,7 +117,7 @@ func elsewhere(_ path: String, _ flags: Int32, _ sql: String) throws -> [String]
       }
       try await latch.waitEntered()
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      _ = try elsewhere(path, SQLITE_OPEN_READWRITE, "PRAGMA wal_checkpoint")
+      _ = try elsewhere(path, flags: SQLITE_OPEN_READWRITE, sql: "PRAGMA wal_checkpoint")
       latch.release()
       #expect(try await read.value == [0, 0])
       #expect(try await count(db) == 1)
@@ -135,7 +139,8 @@ func elsewhere(_ path: String, _ flags: Int32, _ sql: String) throws -> [String]
         _ = try await db.write { tx in try tx.row(sql) }
       }
       #expect(
-        try elsewhere(path, SQLITE_OPEN_READWRITE, "PRAGMA wal_checkpoint(TRUNCATE)") == ["0"])
+        try elsewhere(path, flags: SQLITE_OPEN_READWRITE, sql: "PRAGMA wal_checkpoint(TRUNCATE)")
+          == ["0"])
     }
   }
 
@@ -156,9 +161,10 @@ func elsewhere(_ path: String, _ flags: Int32, _ sql: String) throws -> [String]
     try await withScratch { folder in
       let path = folder.appending(path: "other.db").path
       let made = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
-      #expect(try elsewhere(path, made, "PRAGMA journal_mode = DELETE") == ["delete"])
-      _ = try elsewhere(path, made, "CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
-      _ = try elsewhere(path, made, "INSERT INTO \"t\" (\"x\") VALUES (41)")
+      #expect(try elsewhere(path, flags: made, sql: "PRAGMA journal_mode = DELETE") == ["delete"])
+      _ = try elsewhere(
+        path, flags: made, sql: "CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+      _ = try elsewhere(path, flags: made, sql: "INSERT INTO \"t\" (\"x\") VALUES (41)")
       let db = try SQLiteDatabase(path: path)
       let read: Int64? = try await db.read { tx in try tx.row("SELECT \"x\" FROM \"t\"")?["x"] }
       #expect(read == 41)
@@ -172,7 +178,8 @@ func elsewhere(_ path: String, _ flags: Int32, _ sql: String) throws -> [String]
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (7)") }
       let path = folder.appending(path: "test.db").path
-      #expect(try elsewhere(path, SQLITE_OPEN_READONLY, "SELECT \"x\" FROM \"t\"") == ["7"])
+      #expect(
+        try elsewhere(path, flags: SQLITE_OPEN_READONLY, sql: "SELECT \"x\" FROM \"t\"") == ["7"])
       #expect(try await count(db) == 1)
     }
   }

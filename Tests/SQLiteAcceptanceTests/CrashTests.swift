@@ -16,7 +16,7 @@ struct Child {
   let pid: pid_t
   let output: Int32
 
-  init(_ executable: String, _ arguments: [String]) throws {
+  init(_ executable: String, arguments: [String]) throws {
     var pipe: [Int32] = [0, 0]
     guard Foundation.pipe(&pipe) == 0 else { throw POSIXError(.EMFILE) }
     #if canImport(Darwin)
@@ -31,11 +31,11 @@ struct Child {
     let argv: [UnsafeMutablePointer<CChar>?] = ([executable] + arguments).map { strdup($0) } + [nil]
     defer { for arg in argv { free(arg) } }
     var pid: pid_t = 0
-    let rc = posix_spawn(&pid, executable, &actions, nil, argv, environ)
+    let code = posix_spawn(&pid, executable, &actions, nil, argv, environ)
     close(pipe[1])
-    guard rc == 0 else {
+    guard code == 0 else {
       close(pipe[0])
-      throw POSIXError(POSIXErrorCode(rawValue: rc) ?? .ENOENT)
+      throw POSIXError(POSIXErrorCode(rawValue: code) ?? .ENOENT)
     }
     self.pid = pid
     output = pipe[0]
@@ -75,7 +75,7 @@ struct Child {
     try await withScratch { folder in
       let path = folder.appending(path: "crash.db").path
       let child = try Child(
-        try productsFolder().appending(path: "SQLiteCrashChild").path, [path])
+        try productsFolder().appending(path: "SQLiteCrashChild").path, arguments: [path])
       let said = await child.line()
       let wal =
         (try? FileManager.default.attributesOfItem(atPath: path + "-wal")[.size] as? Int) ?? 0

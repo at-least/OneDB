@@ -1,5 +1,4 @@
-// The file is an ordinary SQLite file: another library's connection may have made it and left it out of WAL, and
-// another connection reads it while this package holds it open.
+// What opening refuses, by the path it is given or by what the file there holds.
 import Foundation
 import SQLite
 import TestSupport
@@ -13,7 +12,9 @@ import Testing
       let path = before + "\0.db"
       let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
       guard case .cannotOpen(path, _) = refused else {
-        Issue.record("\(String(describing: refused))")
+        Issue.record(
+          "opening a path holding a NUL threw \(String(describing: refused)), want .cannotOpen with that path"
+        )
         return
       }
       #expect(!FileManager.default.fileExists(atPath: before))

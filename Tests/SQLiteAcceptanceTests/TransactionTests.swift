@@ -105,7 +105,7 @@ import Testing
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
           try tx.execute("INSERT INTO \"c\" (\"p\") VALUES (9)")
         }
-        Issue.record("committed a dangling reference")
+        Issue.record("the commit of a dangling deferred reference threw nothing, want .constraint")
       } catch SQLiteError.constraint(let failure) {
         #expect(failure.sql == "COMMIT")
         // in the caller's words: it wrote no COMMIT
@@ -174,7 +174,12 @@ import Testing
           try tx.execute("INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)")
         }
       }
-      if case .constraint = refused {} else { Issue.record("\(String(describing: refused))") }
+      if case .constraint = refused {
+      } else {
+        Issue.record(
+          "the insert of a child whose parent is not there threw \(String(describing: refused)), want .constraint"
+        )
+      }
       try await db.write { tx in try tx.execute("DELETE FROM \"parents\" WHERE \"id\" = 1") }
       #expect(try await children(db) == [])
     }
@@ -220,7 +225,9 @@ import Testing
           }
         }
         guard case .constraint = refused else {
-          Issue.record("\(String(describing: refused))")
+          Issue.record(
+            "the insert of an owned row whose owner is not there threw \(String(describing: refused)), want .constraint"
+          )
           return
         }
       }
@@ -247,7 +254,9 @@ import Testing
         try await db.write { tx in try tx.execute(emptying) }
       }
       guard case .constraint = refusedAtOnce else {
-        Issue.record("\(String(describing: refusedAtOnce))")
+        Issue.record(
+          "the delete of a referenced row with nothing deferred threw \(String(describing: refusedAtOnce)), want .constraint"
+        )
         return
       }
       // kept from the write above, where it refused at once: deferred here, it must wait for the commit
@@ -261,7 +270,9 @@ import Testing
         try await db.write { tx in try tx.execute(emptying) }
       }
       guard case .constraint = refusedAgain else {
-        Issue.record("\(String(describing: refusedAgain))")
+        Issue.record(
+          "the delete of a referenced row after a write that deferred threw \(String(describing: refusedAgain)), want .constraint"
+        )
         return
       }
       // and the same a second time round
@@ -331,7 +342,9 @@ import Testing
         }
       }
       guard case .failed(let failure) = refused else {
-        Issue.record("\(String(describing: refused))")
+        Issue.record(
+          "the write whose reference cannot be checked threw \(String(describing: refused)), want .failed"
+        )
         return
       }
       #expect(failure.sql == "the check of every foreign key before the commit")

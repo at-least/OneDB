@@ -100,7 +100,9 @@ import Testing
           try tx.execute("INSERT INTO \"typed\" (\"i\") VALUES (\(2.5))")
         }
         guard case .constraint(let failure) = refused else {
-          Issue.record("\(String(describing: refused))")
+          Issue.record(
+            "a REAL 2.5 written to a STRICT INTEGER column threw \(String(describing: refused)), want .constraint"
+          )
           return
         }
         #expect(failure.extendedCode == 3091)
@@ -202,7 +204,7 @@ import Testing
         _ = try await db.read { tx in try tx.rows(called) }
       }
       guard case .failed = refused else {
-        Issue.record("\(String(describing: refused))")
+        Issue.record("\(called.text) threw \(String(describing: refused)), want .failed")
         return
       }
       let dollar: SQL = "SELECT \(3)$x AS \"n\""

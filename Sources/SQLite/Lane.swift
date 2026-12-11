@@ -15,12 +15,12 @@ protocol LaneJob: AnyObject, Sendable {
 }
 
 final class Lane: Sendable {
-  private let queue = Mutex<(jobs: [any LaneJob], closed: Bool)>(([], false))
+  private let queue = Mutex<(jobs: [any LaneJob], isClosed: Bool)>(([], false))
   private let ready = DispatchSemaphore(value: 0)
-  let threads: Int
+  let threadCount: Int
 
   init(_ connections: [Connection], name: String) {
-    threads = connections.count
+    threadCount = connections.count
     for (i, connection) in connections.enumerated() {
       let thread = Thread { [self] in serve(connection) }
       thread.name = "\(name) \(i)"
@@ -32,8 +32,8 @@ final class Lane: Sendable {
 
   /// Ends the threads once the jobs queued are done; each closes its connection.
   func close() {
-    queue.withLock { $0.closed = true }
-    for _ in 0..<threads { ready.signal() }
+    queue.withLock { $0.isClosed = true }
+    for _ in 0..<threadCount { ready.signal() }
   }
 
   /// Runs `work` on one of the lane's connections, in FIFO order, and returns what it returned or threw. A caller
@@ -55,7 +55,7 @@ final class Lane: Sendable {
 
   /// The jobs queued and not yet taken by a thread (cancelled ones included until a thread skips them): the tests'
   /// way to know a call is waiting.
-  var queued: Int { queue.withLock { $0.jobs.count } }
+  var queuedCount: Int { queue.withLock { $0.jobs.count } }
 
   private func enqueue(_ job: any LaneJob) {
     queue.withLock { $0.jobs.append(job) }
@@ -67,7 +67,7 @@ final class Lane: Sendable {
       ready.wait()
       let job: (any LaneJob)? = queue.withLock { $0.jobs.isEmpty ? nil : $0.jobs.removeFirst() }
       guard let job else {
-        if queue.withLock({ $0.closed }) { break }
+        if queue.withLock({ $0.isClosed }) { break }
         continue
       }
       job.run(on: connection)

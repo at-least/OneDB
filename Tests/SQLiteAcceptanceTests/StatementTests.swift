@@ -132,7 +132,7 @@ import Testing
         try await db.write { tx in try tx.execute(SQL(trusted: sql)) }
       }
       guard case .constraint(let failure) = refused else {
-        Issue.record("\(String(describing: refused))")
+        Issue.record("\(sql) threw \(String(describing: refused)), want .constraint")
         return
       }
       #expect(failure.extendedCode == code)
@@ -362,7 +362,7 @@ import Testing
         _ = try await db.write { tx in
           try tx.rows(SQL(trusted: "EXPLAIN SELECT \"missing\" FROM \"t\" WHERE \"x\" = NULL"))
         }
-        Issue.record("a column the schema lacks was prepared")
+        Issue.record("the EXPLAIN of a column the schema lacks threw nothing, want .failed")
       } catch SQLiteError.failed(let failure) {
         #expect(
           failure.message
@@ -421,7 +421,9 @@ import Testing
     for path in [":memory:", ""] {
       let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
       guard case .cannotOpen(path, let failure) = refused else {
-        Issue.record("\(String(describing: refused))")
+        Issue.record(
+          "opening the path `\(path)` threw \(String(describing: refused)), want .cannotOpen with that path"
+        )
         continue
       }
       #expect(failure.message == "the path names no file: give the path of a file on disk")
@@ -475,7 +477,9 @@ import Testing
       let path = folder.appending(path: "no-such-folder/test.db").path
       let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
       guard case .cannotOpen(path, let failure) = refused else {
-        Issue.record("\(String(describing: refused))")
+        Issue.record(
+          "opening a file in a folder that is not there threw \(String(describing: refused)), want .cannotOpen with its path"
+        )
         return
       }
       #expect(failure.code == 14)

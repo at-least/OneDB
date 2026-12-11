@@ -182,7 +182,12 @@ import Testing
           try tx.execute("INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)")
         }
       }
-      if case .constraint = refused {} else { Issue.record("\(String(describing: refused))") }
+      if case .constraint = refused {
+      } else {
+        Issue.record(
+          "the insert of a child whose parent is not there threw \(String(describing: refused)), want .constraint"
+        )
+      }
     }
   }
 

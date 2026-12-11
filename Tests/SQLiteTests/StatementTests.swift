@@ -66,7 +66,7 @@ import Testing
       }
       do {
         try await db.write { tx in try tx.execute("INSERT INTO \"u\" (\"k\") VALUES ('a')") }
-        Issue.record("a duplicate key was written")
+        Issue.record("the insert of a duplicate key threw nothing, want .constraint")
       } catch SQLiteError.constraint(let failure) {
         #expect(failure.extendedCode == 1555)  // SQLITE_CONSTRAINT_PRIMARYKEY
         #expect(failure.sql == "INSERT INTO \"u\" (\"k\") VALUES ('a')")
@@ -75,7 +75,7 @@ import Testing
         try await db.write { tx in
           try tx.execute("INSERT INTO \"u\" (\"k\", \"t\") VALUES ('b', 9)")
         }
-        Issue.record("a dangling reference was written")
+        Issue.record("the insert of a dangling reference threw nothing, want .constraint")
       } catch SQLiteError.constraint(let failure) {
         #expect(failure.extendedCode == 787)  // SQLITE_CONSTRAINT_FOREIGNKEY
       }
@@ -87,7 +87,7 @@ import Testing
       try await latch.waitEntered()
       do {
         try await other.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-        Issue.record("wrote while another connection held the lock")
+        Issue.record("the write beside another connection's held lock threw nothing, want .busy")
       } catch SQLiteError.busy(let failure) {
         #expect(failure.code == 5)
         #expect(failure.sql == "BEGIN IMMEDIATE")
@@ -145,25 +145,25 @@ import Testing
       let connection = try Connection(
         path: folder.appending(path: "kept.db").path, writer: true, busyTimeout: .seconds(1))
       defer { connection.close() }
-      _ = try connection.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT", [])
+      _ = try connection.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT", binding: [])
       let first = "INSERT INTO \"t\" (\"x\") VALUES (0)"
       let again = "UPDATE \"t\" SET \"x\" = \"x\" WHERE \"x\" < 0"
       // the CREATE, `again` and the INSERTs fill the limit exactly; `again` runs after each, so it is never the one
       // used longest ago, though it was prepared before them all
-      _ = try connection.execute(again, [])
+      _ = try connection.execute(again, binding: [])
       for n in 0..<(Connection.keptLimit - 2) {
-        _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (\(n))", [])
-        _ = try connection.execute(again, [])
+        _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (\(n))", binding: [])
+        _ = try connection.execute(again, binding: [])
       }
       #expect(connection.keptCount == Connection.keptLimit)
       // two more: the CREATE goes, then the first INSERT
-      _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (-1)", [])
-      _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (-2)", [])
+      _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (-1)", binding: [])
+      _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (-2)", binding: [])
       #expect(connection.keptCount == Connection.keptLimit)
       #expect(connection.keeps(again))
       #expect(!connection.keeps(first))
       // dropped, and prepared again like any other
-      #expect(try connection.execute(first, []) == 1)
+      #expect(try connection.execute(first, binding: []) == 1)
       #expect(connection.keptCount == Connection.keptLimit)
     }
   }
