@@ -170,6 +170,22 @@ final class Connection: @unchecked Sendable {
     precondition(!inTransaction, "SQLite kept a transaction open after ROLLBACK")
   }
 
+  /// Turns foreign key enforcement back on. A connection that stayed without it would take every later write's
+  /// broken reference in silence, so that is no state to go on in.
+  func enforceForeignKeys() {
+    try? control("PRAGMA foreign_keys = ON")
+    precondition((try? pragma("PRAGMA foreign_keys")) == "1", "SQLite left foreign keys off")
+  }
+
+  /// Every row of the file that refers to a row that is not there (the first hundred).
+  func foreignKeyViolations() throws(SQLiteError) -> [SQLiteForeignKeyViolation] {
+    let sql = "SELECT \"table\", \"rowid\", \"parent\" FROM pragma_foreign_key_check LIMIT 100"
+    return try rows(sql, [], readOnly: false, atMostOne: false).map { row throws(SQLiteError) in
+      SQLiteForeignKeyViolation(
+        table: try row["table"], rowID: try row["rowid"], parent: try row["parent"])
+    }
+  }
+
   /// Runs one statement that returns no rows; the rows it changed itself. SQLite's count stays an earlier
   /// statement's after one that is no INSERT, UPDATE or DELETE: such a one leaves the total as it was, and counts 0.
   func execute(_ sql: String, _ binds: [(any SQLiteConvertible)?]) throws(SQLiteError) -> Int {

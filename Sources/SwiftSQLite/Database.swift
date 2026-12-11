@@ -50,21 +50,48 @@ public final class SQLiteDatabase: Sendable {
   @discardableResult
   public func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) throws -> T) async throws -> T {
     try await writer.perform { connection in
-      try connection.control("BEGIN IMMEDIATE")
-      let tx = SQLiteWriteTx(connection)
-      do {
-        let value = try body(tx)
-        tx.end()
-        // a body that caught the error SQLite rolled back on has nothing left to commit
-        guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: "COMMIT") }
-        // a COMMIT that fails (a deferred foreign key) leaves the transaction open: the catch rolls it back
-        try connection.control("COMMIT")
-        return value
-      } catch {
-        tx.end()
-        connection.rollbackIfOpen()
-        throw error
+      try Self.write(on: connection, checkingForeignKeys: false, body)
+    }
+  }
+
+  /// A write for a migration that rebuilds a table others reference (create the new one, copy, DROP the old, RENAME):
+  /// foreign keys are not enforced while `body` runs, so the DROP deletes no child row and runs no ON DELETE action.
+  /// Before the commit every reference in the file is checked, and a row left referring to nothing throws
+  /// `SQLiteError.foreignKeyViolations` and rolls everything back. Otherwise as `write`; enforcement is on again
+  /// when the call returns, however it ended.
+  @discardableResult
+  public func writeWithoutForeignKeys<T: Sendable>(
+    _ body: @Sendable (SQLiteWriteTx) throws -> T
+  ) async throws -> T {
+    try await writer.perform { connection in
+      // SQLite takes this PRAGMA only outside a transaction
+      try connection.control("PRAGMA foreign_keys = OFF")
+      defer { connection.enforceForeignKeys() }
+      return try Self.write(on: connection, checkingForeignKeys: true, body)
+    }
+  }
+
+  private static func write<T>(
+    on connection: Connection, checkingForeignKeys: Bool, _ body: (SQLiteWriteTx) throws -> T
+  ) throws -> T {
+    try connection.control("BEGIN IMMEDIATE")
+    let tx = SQLiteWriteTx(connection)
+    do {
+      let value = try body(tx)
+      tx.end()
+      // a body that caught the error SQLite rolled back on has nothing left to commit
+      guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: "COMMIT") }
+      if checkingForeignKeys {
+        let violations = try connection.foreignKeyViolations()
+        guard violations.isEmpty else { throw SQLiteError.foreignKeyViolations(violations) }
       }
+      // a COMMIT that fails (a deferred foreign key) leaves the transaction open: the catch rolls it back
+      try connection.control("COMMIT")
+      return value
+    } catch {
+      tx.end()
+      connection.rollbackIfOpen()
+      throw error
     }
   }
 

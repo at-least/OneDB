@@ -274,6 +274,92 @@ import Testing
     }
   }
 
+  // MARK: a write without foreign keys
+
+  /// A parent with one row, and a child row whose reference deletes it with its parent.
+  func family(_ folder: URL) async throws -> SQLiteDatabase {
+    let db = try await freshDatabase(folder)
+    try await db.write { tx in
+      try tx.execute("CREATE TABLE \"parents\" (\"id\" INTEGER PRIMARY KEY) STRICT")
+      try tx.execute(
+        "CREATE TABLE \"children\" (\"id\" INTEGER PRIMARY KEY, \"parent\" INTEGER NOT NULL REFERENCES \"parents\"(\"id\") ON DELETE CASCADE) STRICT"
+      )
+      try tx.execute("INSERT INTO \"parents\" (\"id\") VALUES (1)")
+      try tx.execute("INSERT INTO \"children\" (\"id\", \"parent\") VALUES (10, 1)")
+    }
+    return db
+  }
+
+  /// The rebuild of `parents` with a column more, as a migration writes it.
+  @Sendable func rebuildParents(_ tx: SQLiteWriteTx, copying: Bool) throws {
+    try tx.execute(
+      "CREATE TABLE \"parents_new\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT) STRICT")
+    if copying {
+      try tx.execute("INSERT INTO \"parents_new\" (\"id\") SELECT \"id\" FROM \"parents\"")
+    }
+    try tx.execute("DROP TABLE \"parents\"")
+    try tx.execute("ALTER TABLE \"parents_new\" RENAME TO \"parents\"")
+  }
+
+  func children(_ db: SQLiteDatabase) async throws -> [Int64] {
+    try await db.read { tx in
+      try tx.rows("SELECT \"id\" FROM \"children\" ORDER BY \"id\"").map { try $0["id"] }
+    }
+  }
+
+  @Test func aTableOthersReferenceIsRebuiltWithoutForeignKeysAndItsChildrenStay() async throws {
+    try await withScratch { folder in
+      let db = try await family(folder)
+      try await db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: true) }
+      #expect(try await children(db) == [10])
+      // the child refers to the rebuilt table, and the reference is enforced again
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in
+          try tx.execute("INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)")
+        }
+      }
+      if case .constraint = refused {} else { Issue.record("\(String(describing: refused))") }
+      try await db.write { tx in try tx.execute("DELETE FROM \"parents\" WHERE \"id\" = 1") }
+      #expect(try await children(db) == [])
+    }
+  }
+
+  @Test func theSameRebuildInAnOrdinaryWriteDeletesTheChildren() async throws {
+    try await withScratch { folder in
+      let db = try await family(folder)
+      try await db.write { tx in
+        try tx.execute("PRAGMA defer_foreign_keys = ON")
+        try rebuildParents(tx, copying: true)
+      }
+      // why the other write exists: the DROP ran the child's ON DELETE CASCADE
+      #expect(try await children(db) == [])
+    }
+  }
+
+  @Test func aRebuildThatLeavesARowReferringToNothingIsRolledBackAndNamesIt() async throws {
+    try await withScratch { folder in
+      let db = try await family(folder)
+      let left = SQLiteForeignKeyViolation(table: "children", rowID: 10, parent: "parents")
+      await #expect(throws: SQLiteError.foreignKeyViolations([left])) {
+        try await db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: false) }
+      }
+      #expect(try await children(db) == [10])
+      let names = try await db.read { tx in
+        try tx.rows("SELECT \"name\" FROM pragma_table_info('parents')").map {
+          try $0["name"] as String
+        }
+      }
+      #expect(names == ["id"], "the rebuild was rolled back whole")
+      // enforced again after the throw
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in
+          try tx.execute("INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)")
+        }
+      }
+      if case .constraint = refused {} else { Issue.record("\(String(describing: refused))") }
+    }
+  }
+
   @Test func aTransactionValueUsedAfterItsBodyIsRefused() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

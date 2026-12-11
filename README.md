@@ -58,6 +58,9 @@ let names: [String] = try await db.read { tx in
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the rows its statement changed), `insert` (returns the rowid its statement
   inserted), `rows`, `row`.
+- `writeWithoutForeignKeys` is a write for a migration that rebuilds a table others reference (create the new one,
+  copy, DROP the old, RENAME): foreign keys are not enforced while its body runs, so the DROP deletes no child row.
+  Every reference is checked before the commit, and a row left referring to nothing rolls it all back.
 - `read` is one snapshot, taken when the body starts. Reads run side by side. Inside it: `rows`, `row`.
 - A caller cancelled before its body starts gets `CancellationError` and the body never runs. A body that has
   started runs to its end, and its transaction commits or rolls back as it would have.
@@ -72,8 +75,7 @@ let names: [String] = try await db.read { tx in
   another connection's lock before `SQLiteError.busy`. A body cannot change them; it sets only
   `PRAGMA user_version` and `PRAGMA defer_foreign_keys`.
 - Not here, on purpose: a migrator (keep the schema's version in `PRAGMA user_version`, written inside the write that
-  makes the change; a table that others reference with `ON DELETE CASCADE` or `SET NULL` cannot be rebuilt by
-  dropping it, since foreign keys cannot be turned off and the drop runs those actions), a query builder, record mapping, observation, savepoints, custom SQL functions, `ATTACH`,
+  makes the change), a query builder, record mapping, observation, savepoints, custom SQL functions, `ATTACH`,
   in-memory databases.
 
 The file is an ordinary SQLite file: the `sqlite3` program and other libraries read it while it is open here.

@@ -13,6 +13,16 @@ public struct SQLiteFailure: Hashable, Sendable {
   public let sql: String
 }
 
+/// A row that refers to a row that is not there.
+public struct SQLiteForeignKeyViolation: Hashable, Sendable {
+  /// The table holding the row that refers.
+  public let table: String
+  /// That row's rowid; nil in a WITHOUT ROWID table.
+  public let rowID: Int64?
+  /// The table it refers to.
+  public let parent: String
+}
+
 /// Everything this package throws. A body's own errors pass through `read` and `write` as they are.
 public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, LocalizedError {
   /// SQLITE_BUSY or SQLITE_LOCKED: another connection held the lock past the busy timeout.
@@ -59,6 +69,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// SQLite rolled the transaction back by itself after an error the body caught (a full disk, an I/O error): its
   /// earlier statements are undone, and nothing more runs in it.
   case rolledBack(sql: String)
+  /// `writeWithoutForeignKeys`'s body left rows referring to rows that are not there; nothing was committed.
+  case foreignKeyViolations([SQLiteForeignKeyViolation])
   /// SQLite could not open the file.
   case cannotOpen(path: String, SQLiteFailure)
   /// The path names no file: `:memory:` and the empty path give each connection a database of its own.
@@ -118,6 +130,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "this transaction value was used after its body returned: use it only inside the body it was given to"
     case .rolledBack(let sql):
       "SQLite rolled this transaction back after an earlier error, so \(quoted(sql)) was not run: let the error end the body"
+    case .foreignKeyViolations(let violations):
+      "the body left rows referring to rows that are not there, so nothing was committed: "
+        + violations.map {
+          "\(quoted($0.table)) rowid \($0.rowID.map(String.init) ?? "none") refers to \(quoted($0.parent))"
+        }.joined(separator: "; ")
+        + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
     case .cannotOpen(let path, let f):
       "SQLite cannot open \(quoted(path)) (\(f.extendedCode)): \(f.message); its folder must exist, and this process must be allowed to read and write there"
     case .noFile(let path):
