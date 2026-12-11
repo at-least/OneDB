@@ -165,6 +165,15 @@ import Testing
       let sql: SQL = "SELECT \(3) + \(4)\(literal: 0) AS \"n\""
       #expect(sql.text == "SELECT :value1 + :value2 0 AS \"n\"")
       await #expect(throws: SQLiteError.self) { _ = try await db.read { tx in try tx.rows(sql) } }
+      // another database's cast: SQLite would take `::integer` into the name, and the value with it
+      let cast: SQL = "SELECT \(3)::integer AS \"n\""
+      #expect(cast.text == "SELECT :value1 ::integer AS \"n\"")
+      await #expect(throws: SQLiteError.self) { _ = try await db.read { tx in try tx.rows(cast) } }
+      let dollar: SQL = "SELECT \(3)$x AS \"n\""
+      #expect(dollar.text == "SELECT :value1 $x AS \"n\"")
+      await #expect(throws: SQLiteError.self) {
+        _ = try await db.read { tx in try tx.rows(dollar) }
+      }
       let apart: Int64? = try await db.read { tx in
         try tx.row("SELECT \(3) +\(literal: 5)-\(4)AS \"n\"")?["n"]
       }

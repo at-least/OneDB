@@ -47,6 +47,7 @@ private let authorize:
     if authorizer.refuseAll { return SQLITE_DENY }
     if action == SQLITE_CREATE_INDEX || action == SQLITE_CREATE_TABLE
       || action == SQLITE_CREATE_TRIGGER || action == SQLITE_CREATE_VIEW
+      || action == SQLITE_CREATE_VTABLE
     {
       authorizer.makesSchema = true
     }
@@ -373,7 +374,7 @@ final class Connection: @unchecked Sendable {
     // SQLite numbers named parameters in the order they first stand, so each is looked at by its own number
     for n in 0..<(asWritten ? values : 0) {
       guard let name = sqlite3_bind_parameter_name(statement, Int32(n + 1)),
-        strncmp(name, ":value", 6) == 0, strtol(name + 6, nil, 10) == n + 1
+        strcmp(name, SQL.parameter(n + 1)) == 0
       else {
         asWritten = false
         break

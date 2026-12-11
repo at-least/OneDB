@@ -462,6 +462,38 @@ import Testing
     }
   }
 
+  /// A read under way keeps the log from being copied whole; a vacuum that waited for it would hold every write
+  /// behind it. The busy timeout here is longer than a test's patience, so a vacuum that waits is one that never came.
+  @Test func aVacuumWaitsForNoReadAndRunsAgain() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder, busyTimeout: .seconds(60))
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      let latch = Latch()
+      let read = Task {
+        try await db.read { tx in
+          let first: Int64? = try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"]
+          try latch.hold()
+          return first
+        }
+      }
+      try await latch.waitEntered()
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
+      let events = Events()
+      let vacuum = Task {
+        try await db.vacuum()
+        events.add("vacuumed")
+      }
+      try await until { events.list == ["vacuumed"] }
+      try await vacuum.value
+      latch.release()
+      #expect(try await read.value == 1)
+      // its own statements are kept ones: they act each time
+      try await db.vacuum()
+      try await db.vacuum()
+      #expect(try await count(db) == 2)
+    }
+  }
+
   /// A reference SQLite cannot check (its parent column is no key) fails the check before the commit, and the error
   /// names that check, not a statement the caller never wrote.
   @Test func aReferenceThatCannotBeCheckedIsNamedAsTheChecksFailure() async throws {
