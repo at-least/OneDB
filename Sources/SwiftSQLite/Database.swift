@@ -79,6 +79,7 @@ public final class SQLiteDatabase: Sendable {
         _ = try connection.pragma("PRAGMA schema_version")
         let value = try body(tx)
         tx.end()
+        guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: "COMMIT") }
         try connection.control("COMMIT")
         return value
       } catch {

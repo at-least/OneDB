@@ -33,8 +33,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case nulInSQL(sql: String)
   /// A Double that is NaN was interpolated: SQLite would store NULL.
   case notANumber
-  /// The statement's parameters are not its interpolated values, one each: a parameter written by hand (`?`, `?1`,
-  /// `:name`), or a value interpolated inside a quoted string, where it is text and no parameter.
+  /// A numbered or named parameter (`?1`, `:name`) was written by hand: it could take an interpolated value's place.
+  case handParameter(sql: String)
+  /// The statement's parameters are not its interpolated values, one each: a `?` written by hand, or a value
+  /// interpolated inside a quoted string, where it is text and no parameter.
   case bindCount(sql: String, parameters: Int, binds: Int)
   /// `execute` or `insert` was given a statement that returns rows, or `rows` or `row` one that returns none.
   case wrongCall(sql: String, returnsRows: Bool)
@@ -87,10 +89,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "the SQL holds a NUL character, where SQLite would stop reading: \(quoted(sql)); bind such a value by interpolating it"
     case .notANumber:
       "a Double that is NaN was interpolated, which SQLite stores as NULL: bind nil, or a number"
+    case .handParameter(let sql):
+      "\(quoted(sql)) has a numbered or named parameter written by hand: write each value where it goes as \\(value), never ?1 or :name"
     case .bindCount(let sql, let parameters, let binds):
       parameters < binds
         ? "\(quoted(sql)) has \(parameters) parameters and \(binds) interpolated values: a value written inside quotes is text, not a parameter; join it in SQL, as in LIKE '%' || \\(value) || '%'"
-        : "\(quoted(sql)) has a parameter written by hand (\(parameters) parameters, \(binds) interpolated values): write each value where it goes as \\(value), never ?, ?1 or :name"
+        : "\(quoted(sql)) has a parameter written by hand (\(parameters) parameters, \(binds) interpolated values): write each value where it goes as \\(value), never a ? by hand"
     case .wrongCall(let sql, let returnsRows):
       returnsRows
         ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row, not execute or insert"

@@ -72,7 +72,8 @@ let names: [String] = try await db.read { tx in
   another connection's lock before `SQLiteError.busy`. A body cannot change them; it sets only
   `PRAGMA user_version` and `PRAGMA defer_foreign_keys`.
 - Not here, on purpose: a migrator (keep the schema's version in `PRAGMA user_version`, written inside the write that
-  makes the change), a query builder, record mapping, observation, savepoints, custom SQL functions, `ATTACH`,
+  makes the change; a table that others reference with `ON DELETE CASCADE` or `SET NULL` cannot be rebuilt by
+  dropping it, since foreign keys cannot be turned off and the drop runs those actions), a query builder, record mapping, observation, savepoints, custom SQL functions, `ATTACH`,
   in-memory databases.
 
 The file is an ordinary SQLite file: the `sqlite3` program and other libraries read it while it is open here.

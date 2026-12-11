@@ -48,7 +48,7 @@ import Testing
       }
       // a numbered one takes an interpolated value's place, and the count alone would pass it
       let numbered: SQL = "INSERT INTO \"t\" (\"x\") VALUES (\(1) + ?1)"
-      await #expect(throws: SQLiteError.bindCount(sql: numbered.text, parameters: 2, binds: 1)) {
+      await #expect(throws: SQLiteError.handParameter(sql: numbered.text)) {
         try await db.write { tx in try tx.execute(numbered) }
       }
       #expect(try await count(db) == 0)

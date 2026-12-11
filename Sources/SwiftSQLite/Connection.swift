@@ -26,23 +26,22 @@ private let authorize:
     UnsafePointer<CChar>?,
     UnsafePointer<CChar>?
   ) -> Int32 = { box, action, name, argument, _, _ in
-    guard let box else { return SQLITE_OK }
+    // every column read comes through here: the few actions in question are told apart first
+    let control = action == SQLITE_TRANSACTION || action == SQLITE_SAVEPOINT
+    let attach = action == SQLITE_ATTACH || action == SQLITE_DETACH
+    guard control || attach || action == SQLITE_PRAGMA, let box else { return SQLITE_OK }
     let authorizer = Unmanaged<Authorizer>.fromOpaque(box).takeUnretainedValue()
     if authorizer.allowControl { return SQLITE_OK }
-    switch action {
-    case SQLITE_TRANSACTION, SQLITE_SAVEPOINT:
+    if control {
       authorizer.deniedControl = true
       return SQLITE_DENY
-    case SQLITE_PRAGMA:
+    }
+    if !attach {
       guard argument != nil, let name else { return SQLITE_OK }
       if pragmasWithArgument.contains(String(cString: name).lowercased()) { return SQLITE_OK }
-      authorizer.deniedSetting = true
-      return SQLITE_DENY
-    case SQLITE_ATTACH, SQLITE_DETACH:
-      authorizer.deniedSetting = true
-      return SQLITE_DENY
-    default: return SQLITE_OK
     }
+    authorizer.deniedSetting = true
+    return SQLITE_DENY
   }
 
 /// A rowid no row has: what `insert` sets as the last inserted before its statement, to know that it inserted one.
@@ -216,7 +215,7 @@ final class Connection: @unchecked Sendable {
       throw .bindCount(sql: sql, parameters: parameters, binds: values)
     }
     for n in 0..<Int32(parameters) where sqlite3_bind_parameter_name(statement, n + 1) != nil {
-      throw .bindCount(sql: sql, parameters: parameters + 1, binds: values)
+      throw .handParameter(sql: sql)
     }
   }
 
