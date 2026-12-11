@@ -22,7 +22,7 @@ public enum SQLiteValue: Hashable, Sendable {
   }
 }
 
-/// A Swift type bound to a statement's parameter and read from a row's column. A value that does not fit the type
+/// A Swift type bound to a statement's parameter and read from a row's column: a closed set (`closedSet`). A value that does not fit the type
 /// is refused, never turned into a zero or an empty string: `init?(sqliteValue:)` answers nil, and the row's reading
 /// throws `SQLiteError.mismatch` naming the column and the SQL. NULL is read only into an Optional
 /// (`let x: Int64? = try row["x"]`), and bound as Swift's `nil`.
@@ -33,12 +33,19 @@ public protocol SQLiteConvertible: Sendable {
   init?(sqliteValue: SQLiteValue)
   /// What a mismatch names as the type asked for.
   static var sqliteTypeName: String { get }
+  /// What closes the set: only this package can make the value, so only its types conform. A type of a caller's own
+  /// is bound and read through one of them (an id's `rawValue`, an enum's `rawValue`).
+  static var closedSet: SQLiteClosedSet { get }
 }
+
+/// The mark of the types this package binds and reads: Int64, Int, Double, Bool, String, Data, Date, SQLiteValue.
+public struct SQLiteClosedSet: Sendable {}
 
 extension SQLiteValue: SQLiteConvertible {
   public var sqliteValue: SQLiteValue { self }
   public init?(sqliteValue: SQLiteValue) { self = sqliteValue }
   public static var sqliteTypeName: String { "SQLiteValue" }
+  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
 }
 
 extension Int64: SQLiteConvertible {
@@ -49,6 +56,7 @@ extension Int64: SQLiteConvertible {
     self = value
   }
   public static var sqliteTypeName: String { "Int64" }
+  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
 }
 
 extension Int: SQLiteConvertible {
@@ -58,6 +66,7 @@ extension Int: SQLiteConvertible {
     self = int
   }
   public static var sqliteTypeName: String { "Int" }
+  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
 }
 
 extension Double: SQLiteConvertible {
@@ -73,6 +82,7 @@ extension Double: SQLiteConvertible {
     }
   }
   public static var sqliteTypeName: String { "Double" }
+  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
 }
 
 extension Bool: SQLiteConvertible {
@@ -86,6 +96,7 @@ extension Bool: SQLiteConvertible {
     }
   }
   public static var sqliteTypeName: String { "Bool" }
+  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
 }
 
 extension String: SQLiteConvertible {
@@ -96,6 +107,7 @@ extension String: SQLiteConvertible {
     self = value
   }
   public static var sqliteTypeName: String { "String" }
+  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
 }
 
 extension Data: SQLiteConvertible {
@@ -106,6 +118,7 @@ extension Data: SQLiteConvertible {
     self = value
   }
   public static var sqliteTypeName: String { "Data" }
+  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
 }
 
 extension Date: SQLiteConvertible {
@@ -124,6 +137,7 @@ extension Date: SQLiteConvertible {
     self = date
   }
   public static var sqliteTypeName: String { "Date (TEXT YYYY-MM-DD HH:MM:SS.SSS)" }
+  public static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
 }
 
 /// GRDB's stored form of a Date, in integer arithmetic (the proleptic Gregorian calendar, which GRDB's agrees with

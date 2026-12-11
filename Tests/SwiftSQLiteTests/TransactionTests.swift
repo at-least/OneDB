@@ -259,37 +259,6 @@ import Testing
     }
   }
 
-  @Test func aSavepointKeepsOrUndoesItsPart() async throws {
-    try await withScratch { folder in
-      let db = try await freshDatabase(folder)
-      try await db.write { tx in
-        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
-        try tx.savepoint {
-          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
-          return .undo
-        }
-        try tx.savepoint {
-          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)")
-          try tx.savepoint {
-            try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (4)")
-            return .undo
-          }
-          return .keep
-        }
-        do {
-          try tx.savepoint {
-            try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (5)")
-            throw CancellationError()
-          }
-        } catch {}
-      }
-      #expect(
-        try await db.read { tx in
-          try tx.rows("SELECT \"x\" FROM \"t\" ORDER BY \"x\"").map { try $0["x"] as Int64 }
-        } == [1, 3])
-    }
-  }
-
   // MARK: the cooperative pool
 
   /// More bodies than Swift's cooperative pool has threads are held inside SQLite's lanes at once, and an unrelated

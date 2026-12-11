@@ -26,23 +26,16 @@ private let authorize:
     return SQLITE_DENY
   }
 
-/// What a statement is run for: the call decides what it may be.
-enum Call {
-  /// `execute`: no result columns.
-  case execute
-  /// `rows`: result columns, any number of rows.
-  case rows
-  /// `row`: result columns, at most one row.
-  case row
-}
+/// A rowid no row has: what `insert` sets as the last inserted before its statement, to know that it inserted one.
+private let noRowID = Int64.min
 
 /// Confined to one thread at a time: the opener's until its lane's thread starts, then that thread's alone.
 final class Connection: @unchecked Sendable {
   let handle: OpaquePointer
   private let authorizer = Authorizer()
 
-  init(path: String, writer: Bool, options: SQLiteOptions) throws {
-    guard !path.isEmpty, path != ":memory:" else { throw SQLiteError.noFile(path: path) }
+  init(path: String, writer: Bool, busyTimeout: Duration) throws(SQLiteError) {
+    guard !path.isEmpty, path != ":memory:" else { throw .noFile(path: path) }
     var opened: OpaquePointer?
     let flags =
       (writer ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READWRITE)
@@ -52,22 +45,19 @@ final class Connection: @unchecked Sendable {
     guard rc == SQLITE_OK, let opened else {
       let message = opened.map { String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
       sqlite3_close_v2(opened)
-      throw SQLiteError.failed(
-        SQLiteFailure(code: rc & 0xff, extendedCode: rc, message: message, sql: ""))
+      throw .failed(SQLiteFailure(code: rc & 0xff, extendedCode: rc, message: message, sql: ""))
     }
     handle = opened
     let box = Unmanaged.passUnretained(authorizer).toOpaque()
     sqlite3_set_authorizer(handle, authorize, box)
-    let timeout = options.busyTimeout.components
+    let timeout = busyTimeout.components
     sqlite3_busy_timeout(
       handle, Int32(clamping: timeout.seconds * 1000 + timeout.attoseconds / 1_000_000_000_000_000))
-    do {
+    do throws(SQLiteError) {
       if writer {
         let mode = try pragma("PRAGMA journal_mode = WAL")
-        guard mode == "wal" else { throw SQLiteError.notWAL(path: path, journalMode: mode) }
+        guard mode == "wal" else { throw .notWAL(path: path, journalMode: mode) }
       }
-      try control("PRAGMA synchronous = \(options.synchronous.rawValue)")
-      try control("PRAGMA foreign_keys = \(options.foreignKeys ? "ON" : "OFF")")
       if !writer { try control("PRAGMA query_only = ON") }
     } catch {
       sqlite3_close_v2(handle)
@@ -83,8 +73,8 @@ final class Connection: @unchecked Sendable {
 
   var changes: Int { Int(sqlite3_changes64(handle)) }
 
-  /// Runs the package's own statement (BEGIN, COMMIT, ROLLBACK, SAVEPOINT, RELEASE, a PRAGMA with no answer read).
-  func control(_ sql: String) throws {
+  /// Runs the package's own statement (BEGIN, COMMIT, ROLLBACK, a PRAGMA with no answer read).
+  func control(_ sql: String) throws(SQLiteError) {
     authorizer.allowControl = true
     defer { authorizer.allowControl = false }
     let statement = try prepare(sql)
@@ -95,7 +85,7 @@ final class Connection: @unchecked Sendable {
   }
 
   /// A PRAGMA's one TEXT answer.
-  func pragma(_ sql: String) throws -> String {
+  func pragma(_ sql: String) throws(SQLiteError) -> String {
     let statement = try prepare(sql)
     defer { sqlite3_finalize(statement) }
     let rc = sqlite3_step(statement)
@@ -112,40 +102,60 @@ final class Connection: @unchecked Sendable {
     try? control("ROLLBACK")
   }
 
-  /// Prepares, binds and runs one statement for `call`; its rows for `rows` and `row`, none for `execute`.
-  func run(_ sql: String, _ binds: [(any SQLiteConvertible)?], _ call: Call, readOnly: Bool) throws
-    -> [SQLiteRow]
+  /// Runs one statement that returns no rows; the rows it changed itself. SQLite's count stays an earlier
+  /// statement's after one that is no INSERT, UPDATE or DELETE: such a one leaves the total as it was, and counts 0.
+  func execute(_ sql: String, _ binds: [(any SQLiteConvertible)?]) throws(SQLiteError) -> Int {
+    let before = sqlite3_total_changes64(handle)
+    try runWithoutRows(sql, binds)
+    return sqlite3_total_changes64(handle) == before ? 0 : Int(sqlite3_changes64(handle))
+  }
+
+  /// Runs one statement that returns no rows; the rowid it inserted, refused when it inserted none.
+  func insert(_ sql: String, _ binds: [(any SQLiteConvertible)?]) throws(SQLiteError) -> Int64 {
+    sqlite3_set_last_insert_rowid(handle, noRowID)
+    try runWithoutRows(sql, binds)
+    let id = sqlite3_last_insert_rowid(handle)
+    guard id != noRowID else { throw .nothingInserted(sql: sql) }
+    return id
+  }
+
+  private func runWithoutRows(_ sql: String, _ binds: [(any SQLiteConvertible)?])
+    throws(SQLiteError)
   {
     let statement = try prepare(sql)
     defer { sqlite3_finalize(statement) }
-    let count = Int(sqlite3_column_count(statement))
-    switch call {
-    case .execute where count > 0: throw SQLiteError.wrongCall(sql: sql, returnsRows: true)
-    case .rows where count == 0, .row where count == 0:
-      throw SQLiteError.wrongCall(sql: sql, returnsRows: false)
-    default: break
+    guard sqlite3_column_count(statement) == 0 else {
+      throw .wrongCall(sql: sql, returnsRows: true)
     }
-    if readOnly && sqlite3_stmt_readonly(statement) == 0 { throw SQLiteError.writeInRead(sql: sql) }
     try bind(statement, binds, sql)
-    let columns =
-      count == 0
-      ? nil
-      : Columns(
-        sql: sql,
-        names: (0..<Int32(count)).map { String(cString: sqlite3_column_name(statement, $0)) })
+    let rc = sqlite3_step(statement)
+    guard rc == SQLITE_DONE else { throw failure(rc, sql) }
+  }
+
+  /// Prepares, binds and runs one statement that returns rows; a second row is refused when `atMostOne`.
+  func rows(
+    _ sql: String, _ binds: [(any SQLiteConvertible)?], readOnly: Bool, atMostOne: Bool
+  ) throws(SQLiteError) -> [SQLiteRow] {
+    let statement = try prepare(sql)
+    defer { sqlite3_finalize(statement) }
+    let count = sqlite3_column_count(statement)
+    guard count > 0 else { throw .wrongCall(sql: sql, returnsRows: false) }
+    if readOnly && sqlite3_stmt_readonly(statement) == 0 { throw .writeInRead(sql: sql) }
+    try bind(statement, binds, sql)
+    let columns = Columns(
+      sql: sql, names: (0..<count).map { String(cString: sqlite3_column_name(statement, $0)) })
     var rows: [SQLiteRow] = []
     while true {
       let rc = sqlite3_step(statement)
       if rc == SQLITE_DONE { return rows }
-      guard rc == SQLITE_ROW, let columns else { throw failure(rc, sql) }
-      if call == .row && !rows.isEmpty { throw SQLiteError.severalRows(sql: sql) }
-      rows.append(
-        SQLiteRow(columns: columns, values: (0..<Int32(count)).map { value(statement, $0) }))
+      guard rc == SQLITE_ROW else { throw failure(rc, sql) }
+      if atMostOne && !rows.isEmpty { throw .severalRows(sql: sql) }
+      rows.append(SQLiteRow(columns: columns, values: (0..<count).map { value(statement, $0) }))
     }
   }
 
   /// The one statement of `sql`; refuses a second, and none.
-  private func prepare(_ sql: String) throws -> OpaquePointer {
+  private func prepare(_ sql: String) throws(SQLiteError) -> OpaquePointer {
     let bytes = Array(sql.utf8)
     let buffer = UnsafeMutableBufferPointer<CChar>.allocate(capacity: bytes.count + 1)
     defer { buffer.deallocate() }
@@ -157,15 +167,10 @@ final class Connection: @unchecked Sendable {
     authorizer.deniedControl = false
     let rc = sqlite3_prepare_v3(handle, base, Int32(bytes.count + 1), 0, &statement, &tail)
     guard rc == SQLITE_OK else {
-      if authorizer.deniedControl { throw SQLiteError.transactionControl(sql: sql) }
+      if authorizer.deniedControl { throw .transactionControl(sql: sql) }
       throw failure(rc, sql)
     }
-    guard let statement else {
-      throw SQLiteError.failed(
-        SQLiteFailure(
-          code: SQLITE_MISUSE, extendedCode: SQLITE_MISUSE, message: "the SQL holds no statement",
-          sql: sql))
-    }
+    guard let statement else { throw .noStatement(sql: sql) }
     if let tail, tail.pointee != 0 {
       // what follows the first statement: nothing but blanks, semicolons and comments may
       var next: OpaquePointer?
@@ -173,18 +178,18 @@ final class Connection: @unchecked Sendable {
       if tailRC != SQLITE_OK || next != nil {
         sqlite3_finalize(next)
         sqlite3_finalize(statement)
-        throw SQLiteError.severalStatements(sql: sql)
+        throw .severalStatements(sql: sql)
       }
     }
     return statement
   }
 
   private func bind(_ statement: OpaquePointer, _ binds: [(any SQLiteConvertible)?], _ sql: String)
-    throws
+    throws(SQLiteError)
   {
     let parameters = Int(sqlite3_bind_parameter_count(statement))
     guard parameters == binds.count else {
-      throw SQLiteError.bindCount(sql: sql, parameters: parameters, binds: binds.count)
+      throw .bindCount(sql: sql, parameters: parameters, binds: binds.count)
     }
     let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     for (i, bind) in binds.enumerated() {

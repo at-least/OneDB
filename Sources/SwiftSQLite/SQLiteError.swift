@@ -21,16 +21,20 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible {
   case constraint(SQLiteFailure)
   /// Any other code SQLite returned.
   case failed(SQLiteFailure)
+  /// One call was given no statement: an empty string, blanks or a comment alone.
+  case noStatement(sql: String)
   /// One call was given more than one statement: SQLite would run the first and drop the rest.
   case severalStatements(sql: String)
   /// A body's statement would begin, commit, roll back or make a savepoint: `write` owns the transaction.
   case transactionControl(sql: String)
   /// The binds given are not as many as the statement's parameters.
   case bindCount(sql: String, parameters: Int, binds: Int)
-  /// `execute` was given a statement that returns rows, or `rows` one that returns none.
+  /// `execute` or `insert` was given a statement that returns rows, or `rows` or `row` one that returns none.
   case wrongCall(sql: String, returnsRows: Bool)
   /// A read's statement would write.
   case writeInRead(sql: String)
+  /// `insert` ran a statement that inserted no row with a rowid.
+  case nothingInserted(sql: String)
   /// `row` found a second row.
   case severalRows(sql: String)
   /// No column of the result has the name read.
@@ -48,10 +52,6 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible {
   case rolledBack(sql: String)
   /// The path names no file: `:memory:` and the empty path give each connection a database of its own.
   case noFile(path: String)
-  /// The file holds migrations the program does not know: a later build wrote it.
-  case unknownMigrations([String])
-  /// Two migrations of one list share a name.
-  case duplicateMigration(String)
   /// The file is not in WAL mode after asking for it (an in-memory or read-only file).
   case notWAL(path: String, journalMode: String)
 
@@ -62,17 +62,21 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible {
     case .constraint(let f):
       "SQLite refused by a constraint (\(f.extendedCode)): \(f.message), for \(quoted(f.sql))"
     case .failed(let f): "SQLite failed (\(f.extendedCode)): \(f.message), for \(quoted(f.sql))"
+    case .noStatement(let sql):
+      "no statement in \(quoted(sql)): give the call one SQL statement"
     case .severalStatements(let sql):
       "more than one statement in one call: \(quoted(sql)); call execute once per statement"
     case .transactionControl(let sql):
-      "a body may not begin, commit, roll back or make a savepoint: \(quoted(sql)); write's transaction ends with the body (throw to roll it back), and tx.savepoint makes a savepoint"
+      "a body may not begin, commit, roll back or make a savepoint: \(quoted(sql)); write's transaction ends with the body, and a throw rolls it back"
     case .bindCount(let sql, let parameters, let binds):
       "\(quoted(sql)) has \(parameters) parameters and was given \(binds) binds; give one bind per parameter (?NNN counts once)"
     case .wrongCall(let sql, let returnsRows):
       returnsRows
-        ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row, not execute"
-        : "\(quoted(sql)) returns no rows: run it with tx.execute, not rows or row"
+        ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row, not execute or insert"
+        : "\(quoted(sql)) returns no rows: run it with tx.execute or tx.insert, not rows or row"
     case .writeInRead(let sql): "\(quoted(sql)) writes: run it inside db.write, not db.read"
+    case .nothingInserted(let sql):
+      "\(quoted(sql)) inserted no row, so tx.insert has no rowid to return: run a statement that may insert nothing (INSERT OR IGNORE, an upsert, an INSERT … SELECT, an UPDATE) with tx.execute, and read an id with RETURNING through tx.row"
     case .severalRows(let sql):
       "\(quoted(sql)) returned more than one row to tx.row: make it select one (a key, or ORDER BY … LIMIT 1), or read tx.rows"
     case .noSuchColumn(let column, let sql, let columns):
@@ -91,10 +95,6 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible {
       "SQLite rolled this transaction back after an earlier error, so \(quoted(sql)) was not run: let the error end the body"
     case .noFile(let path):
       "\(quoted(path)) names no file: open a file by its path, which every connection of the database shares"
-    case .unknownMigrations(let names):
-      "the file holds migrations this program does not know: \(names.joined(separator: ", ")); open it with the build that wrote them"
-    case .duplicateMigration(let name):
-      "two migrations are named \(quoted(name)): give each its own name"
     case .notWAL(let path, let journalMode):
       "\(path) stays in journal mode \(journalMode) after asking for WAL: open a writable file on a local disk"
     }

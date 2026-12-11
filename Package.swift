@@ -21,7 +21,7 @@ let package = Package(
         .define("SQLITE_THREADSAFE", to: "2"),
         // a double-quoted string is an identifier, never a string literal: a misspelt column is an error
         .define("SQLITE_DQS", to: "0"),
-        // a connection that forgets the pragma still enforces foreign keys and syncs each commit
+        // every connection enforces foreign keys and syncs each commit: the one place that sets them
         .define("SQLITE_DEFAULT_FOREIGN_KEYS", to: "1"),
         .define("SQLITE_DEFAULT_SYNCHRONOUS", to: "2"),
         .define("SQLITE_DEFAULT_WAL_SYNCHRONOUS", to: "2"),

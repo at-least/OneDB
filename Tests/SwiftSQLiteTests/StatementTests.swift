@@ -1,7 +1,8 @@
 // What a body may say, and what is refused before SQLite runs it.
 import Foundation
-import SwiftSQLite
 import Testing
+
+@testable import SwiftSQLite
 
 @Suite struct StatementTests {
   /// The trial: sqlite-nio ran the first of two statements and dropped the second silently.
@@ -74,6 +75,96 @@ import Testing
     }
   }
 
+  @Test func aCallWithNoStatementIsRefused() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      for sql in ["", "  ", "-- nothing here"] {
+        await #expect(throws: SQLiteError.noStatement(sql: sql)) {
+          try await db.write { tx in try tx.execute(sql) }
+        }
+      }
+    }
+  }
+
+  /// The count is the statement's own: SQLite's keeps an earlier statement's after one that changes no row by itself.
+  @Test func executeReturnsTheRowsItsStatementChanged() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let counts: [Int] = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"log\" (\"x\" INTEGER NOT NULL) STRICT")
+        try tx.execute(
+          "CREATE TRIGGER \"logged\" AFTER INSERT ON \"t\" BEGIN INSERT INTO \"log\" (\"x\") VALUES (NEW.\"x\"); END"
+        )
+        return [
+          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)"),
+          try tx.execute("CREATE TABLE \"other\" (\"x\" INTEGER) STRICT"),
+          try tx.execute("UPDATE \"t\" SET \"x\" = \"x\" + 10 WHERE \"x\" > 1"),
+          try tx.execute("UPDATE \"t\" SET \"x\" = 0 WHERE \"x\" = 99"),
+          try tx.execute("PRAGMA user_version = 7"),
+          try tx.execute("DELETE FROM \"t\""),
+        ]
+      }
+      #expect(counts == [3, 0, 2, 0, 0, 3])
+    }
+  }
+
+  /// The id is the statement's own: SQLite's last inserted rowid stays an earlier row's after a statement that
+  /// inserted none.
+  @Test func insertReturnsTheRowidItsStatementInsertedAndRefusesNone() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let ids: [Int64] = try await db.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"named\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT NOT NULL UNIQUE, \"n\" INTEGER NOT NULL DEFAULT 0) STRICT"
+        )
+        try tx.execute("CREATE TABLE \"log\" (\"id\" INTEGER PRIMARY KEY, \"x\" TEXT) STRICT")
+        try tx.execute(
+          "CREATE TRIGGER \"logged\" AFTER INSERT ON \"named\" BEGIN INSERT INTO \"log\" (\"id\", \"x\") VALUES (NEW.\"id\" + 100, NEW.\"name\"); END"
+        )
+        return [
+          try tx.insert("INSERT INTO \"named\" (\"name\") VALUES (?)", ["a"]),
+          try tx.insert("INSERT INTO \"named\" (\"name\") VALUES (?), (?)", ["b", "c"]),
+        ]
+      }
+      #expect(ids == [1, 3], "the statement's own row, not its trigger's")
+      for sql in [
+        "INSERT OR IGNORE INTO \"named\" (\"name\") VALUES ('a')",
+        "INSERT INTO \"named\" (\"name\") VALUES ('a') ON CONFLICT (\"name\") DO UPDATE SET \"n\" = \"n\" + 1",
+        "INSERT INTO \"named\" (\"name\") SELECT 'd' WHERE NOT EXISTS (SELECT 1 FROM \"named\")",
+        "UPDATE \"named\" SET \"n\" = 5 WHERE \"name\" = 'b'",
+      ] {
+        await #expect(throws: SQLiteError.nothingInserted(sql: sql)) {
+          try await db.write { tx in try tx.insert(sql) }
+        }
+      }
+      // a statement that may insert nothing answers through RETURNING: no row, or the row's id
+      let returning =
+        "INSERT INTO \"named\" (\"name\") SELECT ? WHERE NOT EXISTS (SELECT 1 FROM \"named\" WHERE \"name\" = ?) RETURNING \"id\""
+      let found: [Int64?] = try await db.write { tx in
+        [try tx.row(returning, ["a", "a"])?["id"], try tx.row(returning, ["e", "e"])?["id"]]
+      }
+      #expect(found == [nil, 4])
+    }
+  }
+
+  /// A schema's version kept in the file's header is written and read in a write, and undone with it.
+  @Test func userVersionIsWrittenInAWriteAndRolledBackWithIt() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in try tx.execute("PRAGMA user_version = 3") }
+      await #expect(throws: CancellationError.self) {
+        try await db.write { tx in
+          try tx.execute("PRAGMA user_version = 4")
+          throw CancellationError()
+        }
+      }
+      let version: Int64? = try await db.read { tx in
+        try tx.row("PRAGMA user_version")?["user_version"]
+      }
+      #expect(version == 3)
+    }
+  }
+
   @Test func aReadMayNotWrite() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -128,9 +219,8 @@ import Testing
         #expect(failure.extendedCode == 787)  // SQLITE_CONSTRAINT_FOREIGNKEY
       }
       // another database on the file holds the write lock past this one's busy timeout
-      var options = SQLiteOptions()
-      options.busyTimeout = .milliseconds(50)
-      let other = try SQLiteDatabase(path: folder.appending(path: "test.db").path, options: options)
+      let other = try SQLiteDatabase(
+        path: folder.appending(path: "test.db").path, readers: 1, busyTimeout: .milliseconds(50))
       let latch = Latch()
       let holder = Task { try await db.write { _ in latch.hold() } }
       await latch.waitEntered()

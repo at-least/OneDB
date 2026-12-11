@@ -1,8 +1,9 @@
 // What the tests share: a file of each test's own, latches that hold a body where a test wants it, and an event log.
 import Dispatch
 import Foundation
-import SwiftSQLite
 import Synchronization
+
+@testable import SwiftSQLite
 
 /// The package's root, from this file's path.
 let packageRoot = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -21,10 +22,8 @@ func freshDatabase(_ folder: URL, readers: Int = 2, busyTimeout: Duration = .sec
   async throws
   -> SQLiteDatabase
 {
-  var options = SQLiteOptions()
-  options.readers = readers
-  options.busyTimeout = busyTimeout
-  let db = try SQLiteDatabase(path: folder.appending(path: "test.db").path, options: options)
+  let db = try SQLiteDatabase(
+    path: folder.appending(path: "test.db").path, readers: readers, busyTimeout: busyTimeout)
   try await db.write { tx in
     try tx.execute("CREATE TABLE IF NOT EXISTS \"t\" (\"x\" INTEGER NOT NULL) STRICT")
   }

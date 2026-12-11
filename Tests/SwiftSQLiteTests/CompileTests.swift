@@ -99,6 +99,23 @@ func compile(_ body: String, in folder: URL) throws -> Compiled {
       "let tx = try await db.write { tx in tx }\n_ = tx",
       "Sendable"
     ),
+    (
+      "an execute in a read",
+      "_ = try await db.read { tx in try tx.execute(\"DELETE FROM t\") }",
+      "'SQLiteReadTx' has no member 'execute'"
+    ),
+    (
+      "a type of the caller's own bound",
+      """
+      struct Mine: SQLiteConvertible {
+        var sqliteValue: SQLiteValue { .integer(1) }
+        init?(sqliteValue: SQLiteValue) {}
+        static var sqliteTypeName: String { "Mine" }
+        static var closedSet: SQLiteClosedSet { SQLiteClosedSet() }
+      }
+      """,
+      "'SQLiteClosedSet' initializer is inaccessible"
+    ),
   ]
 
   @Test(arguments: plants.map(\.name)) func aPlantedMistakeDoesNotBuild(_ name: String) async throws
