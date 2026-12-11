@@ -4,7 +4,7 @@ import Testing
 
 @testable import SwiftSQLite
 
-@Suite struct StatementTests {
+@Suite(.timeLimit(.minutes(1))) struct StatementTests {
   /// The trial: sqlite-nio ran the first of two statements and dropped the second silently.
   @Test func aSecondStatementInOneCallIsRefusedAndNothingRuns() async throws {
     try await withScratch { folder in
@@ -165,6 +165,29 @@ import Testing
         try tx.row("PRAGMA user_version")?["user_version"]
       }
       #expect(version == 3)
+    }
+  }
+
+  /// What a gate check of every statement against the schema rests on: EXPLAIN prepares a statement, resolving its
+  /// tables and columns, and runs none of it. In a write: SQLite counts the EXPLAIN of a statement that writes as one.
+  @Test func explainPreparesAStatementAgainstTheSchemaAndRunsNothing() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let plan = try await db.write { tx in
+        try tx.rows(SQL(trusted: "EXPLAIN INSERT INTO \"t\" (\"x\") VALUES (NULL)"))
+      }
+      #expect(!plan.isEmpty)
+      #expect(try await count(db) == 0)
+      do {
+        _ = try await db.write { tx in
+          try tx.rows(SQL(trusted: "EXPLAIN SELECT \"missing\" FROM \"t\" WHERE \"x\" = NULL"))
+        }
+        Issue.record("a column the schema lacks was prepared")
+      } catch SQLiteError.failed(let failure) {
+        #expect(
+          failure.message
+            == "no such column: \"missing\" - should this be a string literal in single-quotes?")
+      }
     }
   }
 

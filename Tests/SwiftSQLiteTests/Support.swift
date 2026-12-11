@@ -34,6 +34,15 @@ func count(_ db: SQLiteDatabase) async throws -> Int64 {
   try await db.read { tx in try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"] ?? -1 }
 }
 
+/// The longest a test waits at a latch or for one. Past it the wait gives up and the test goes on to its expectations,
+/// so a deadlock ends as a failed expectation: a thread blocked for good is ended by no time limit, and hangs the run.
+let patience = DispatchTimeInterval.seconds(20)
+
+/// Waits for `semaphore` on the calling thread; false when `patience` ran out first.
+func waited(_ semaphore: DispatchSemaphore) -> Bool {
+  semaphore.wait(timeout: .now() + patience) == .success
+}
+
 /// A point a body stops at: it signals `entered` and waits for `release`, both on its own (the lane's) thread.
 final class Latch: Sendable {
   private let entered = DispatchSemaphore(value: 0)
@@ -42,7 +51,7 @@ final class Latch: Sendable {
   /// Called inside a body.
   func hold() {
     entered.signal()
-    released.wait()
+    _ = waited(released)
   }
 
   /// Waits until a body holds here, on a dispatch thread, so no thread of Swift's cooperative pool blocks.
@@ -55,7 +64,7 @@ final class Latch: Sendable {
 func offPool(_ semaphore: DispatchSemaphore) async {
   await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
     DispatchQueue.global().async {
-      semaphore.wait()
+      _ = waited(semaphore)
       continuation.resume()
     }
   }

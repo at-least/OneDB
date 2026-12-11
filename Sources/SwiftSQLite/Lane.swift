@@ -71,8 +71,6 @@ final class Lane: Sendable {
         continue
       }
       job.run(on: connection)
-      // the one guard for every seam: no connection goes back to the lane inside a transaction
-      connection.rollbackIfOpen()
     }
     connection.close()
   }

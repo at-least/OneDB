@@ -95,8 +95,8 @@ final class Connection: @unchecked Sendable {
     return String(cString: text)
   }
 
-  /// Rolls back the open transaction, if SQLite has not already: what ends a job that threw, and every job after it
-  /// ran, so no connection goes back to its lane inside a transaction.
+  /// Rolls back the open transaction, if SQLite has not already: what ends a body that threw, before its caller hears
+  /// of it, so no connection goes back to its lane inside a transaction.
   func rollbackIfOpen() {
     guard inTransaction else { return }
     try? control("ROLLBACK")

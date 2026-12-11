@@ -7,7 +7,7 @@ import Testing
 
 @testable import SwiftSQLite
 
-@Suite struct TransactionTests {
+@Suite(.timeLimit(.minutes(1))) struct TransactionTests {
   /// The trial's hazard: with an actor alone a second write began inside the first and an insert reported done was
   /// rolled back with it. Here B waits for A's whole transaction.
   @Test func aSecondWriteBeginsOnlyAfterTheFirstEnds() async throws {
@@ -75,15 +75,15 @@ import Testing
       let db = try await freshDatabase(folder, readers: 2)
       let one = DispatchSemaphore(value: 0)
       let two = DispatchSemaphore(value: 0)
-      async let a: Void = db.read { _ in
+      async let a = db.read { _ in
         one.signal()
-        two.wait()
+        return waited(two)
       }
-      async let b: Void = db.read { _ in
+      async let b = db.read { _ in
         two.signal()
-        one.wait()
+        return waited(one)
       }
-      _ = try await (a, b)
+      #expect(try await [a, b] == [true, true], "each read saw the other inside its body")
     }
   }
 
@@ -97,7 +97,7 @@ import Testing
       let go = DispatchSemaphore(value: 0)
       let task = Task {
         started.signal()
-        go.wait()  // the cancel lands before the write is called
+        _ = waited(go)  // the cancel lands before the write is called
         try await db.write { tx in
           ran.add()
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
@@ -130,7 +130,7 @@ import Testing
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
         }
       }
-      while db.queuedWrites == 0 { await Task.yield() }
+      while db.queuedWrites == 0, !Task.isCancelled { await Task.yield() }
       // the queued write's caller resumes at its cancel, while the holder still holds the writer
       queued.cancel()
       await #expect(throws: CancellationError.self) { try await queued.value }
@@ -176,7 +176,7 @@ import Testing
       let holder = Task { try await db.read { _ in latch.hold() } }
       await latch.waitEntered()
       let queued = Task { try await db.read { _ in ran.add() } }
-      while db.queuedReads == 0 { await Task.yield() }
+      while db.queuedReads == 0, !Task.isCancelled { await Task.yield() }
       queued.cancel()
       await #expect(throws: CancellationError.self) { try await queued.value }
       latch.release()
@@ -195,6 +195,16 @@ import Testing
       }
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
       #expect(try await count(db) == 1)
+    }
+  }
+
+  @Test func aThrowEndsAReadAndItsConnectionServesTheNext() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder, readers: 1)
+      await #expect(throws: CancellationError.self) {
+        try await db.read { _ in throw CancellationError() }
+      }
+      #expect(try await count(db) == 0)
     }
   }
 
@@ -264,7 +274,7 @@ import Testing
   /// More bodies than Swift's cooperative pool has threads are held inside SQLite's lanes at once, and an unrelated
   /// task still runs: a body never occupies a thread of the pool (run inline on the caller's thread, they would
   /// take every one and the unrelated task would never start; the time limit fails it).
-  @Test(.timeLimit(.minutes(1))) func heldBodiesOccupyNoThreadOfTheCooperativePool() async throws {
+  @Test func heldBodiesOccupyNoThreadOfTheCooperativePool() async throws {
     try await withScratch { folder in
       let width = ProcessInfo.processInfo.activeProcessorCount
       let db = try await freshDatabase(folder, readers: width + 2)
