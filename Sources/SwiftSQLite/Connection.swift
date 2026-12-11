@@ -152,16 +152,6 @@ final class Connection: @unchecked Sendable {
     guard rc == SQLITE_DONE else { throw failure(rc, sql) }
   }
 
-  /// Prepares one statement and checks it as its call would, running nothing.
-  func prepareOnly(_ sql: String, returnsRows: Bool?, interpolatedValues: Int) throws(SQLiteError) {
-    let statement = try prepare(sql)
-    defer { sqlite3_finalize(statement) }
-    try checkParameters(statement, values: interpolatedValues, sql)
-    if let returnsRows, (sqlite3_column_count(statement) > 0) != returnsRows {
-      throw .wrongCall(sql: sql, returnsRows: !returnsRows)
-    }
-  }
-
   /// Prepares, binds and runs one statement that returns rows; a second row is refused when `atMostOne`.
   func rows(
     _ sql: String, _ binds: [(any SQLiteConvertible)?], readOnly: Bool, atMostOne: Bool

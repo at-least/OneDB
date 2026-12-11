@@ -133,15 +133,6 @@ public final class SQLiteWriteTx: SQLiteReadTx {
     try open(sql.text).execute(sql.text, sql.binds)
   }
 
-  /// SwiftSQLiteCheck's way in: prepares `sql` as a call that returns rows (`rows`, `row`) or none (`execute`,
-  /// `insert`) would, with every refusal of such a call, and runs nothing; with `returnsRows` nil, as either.
-  /// `interpolatedValues` is how many values its literal interpolates, each written in `sql` as the `?` a call writes.
-  package func prepareOnly(_ sql: String, returnsRows: Bool?, interpolatedValues: Int)
-    throws(SQLiteError)
-  {
-    try open(sql).prepareOnly(sql, returnsRows: returnsRows, interpolatedValues: interpolatedValues)
-  }
-
   /// Runs one statement that inserts a row and returns no rows; the rowid of the row it inserted (the last, of
   /// several). A statement that inserted none is refused (`nothingInserted`), never answered with an earlier row's id.
   public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 {
