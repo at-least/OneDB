@@ -248,8 +248,8 @@ import Testing
       let other = try SQLiteDatabase(
         path: folder.appending(path: "test.db").path, readers: 1, busyTimeout: .milliseconds(50))
       let latch = Latch()
-      let holder = Task { try await db.write { _ in latch.hold() } }
-      await latch.waitEntered()
+      let holder = Task { try await db.write { _ in try latch.hold() } }
+      try await latch.waitEntered()
       do {
         try await other.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
         Issue.record("wrote while another connection held the lock")

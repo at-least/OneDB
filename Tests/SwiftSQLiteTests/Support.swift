@@ -48,26 +48,28 @@ final class Latch: Sendable {
   private let entered = DispatchSemaphore(value: 0)
   private let released = DispatchSemaphore(value: 0)
 
-  /// Called inside a body.
-  func hold() {
+  /// Called inside a body; throws when no release came within `patience`.
+  func hold() throws {
     entered.signal()
-    _ = waited(released)
+    if !waited(released) { throw NeverHappened() }
   }
 
-  /// Waits until a body holds here, on a dispatch thread, so no thread of Swift's cooperative pool blocks.
-  func waitEntered() async { await offPool(entered) }
+  /// Waits until a body holds here, on a dispatch thread, so no thread of Swift's cooperative pool blocks; throws
+  /// when none came within `patience`.
+  func waitEntered() async throws { try await offPool(entered) }
 
   func release() { released.signal() }
 }
 
-/// Waits for `semaphore` on a dispatch thread.
-func offPool(_ semaphore: DispatchSemaphore) async {
-  await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-    DispatchQueue.global().async {
-      _ = waited(semaphore)
-      continuation.resume()
-    }
+/// What a test waited for did not happen within `patience`.
+struct NeverHappened: Error {}
+
+/// Waits for `semaphore` on a dispatch thread; throws when `patience` ran out first.
+func offPool(_ semaphore: DispatchSemaphore) async throws {
+  let came = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+    DispatchQueue.global().async { continuation.resume(returning: waited(semaphore)) }
   }
+  if !came { throw NeverHappened() }
 }
 
 /// An ordered log of what happened, across threads.

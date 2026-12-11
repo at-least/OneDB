@@ -19,12 +19,12 @@ import Testing
         try await db.write { tx in
           events.add("A begins")
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
-          latch.hold()
+          try latch.hold()
           events.add("A throws")
           throw CancellationError()
         }
       }
-      await latch.waitEntered()
+      try await latch.waitEntered()
       let queued = DispatchSemaphore(value: 0)
       let b = Task {
         queued.signal()
@@ -34,7 +34,7 @@ import Testing
         }
         events.add("B committed")
       }
-      await offPool(queued)
+      try await offPool(queued)
       latch.release()
       await #expect(throws: CancellationError.self) { try await a.value }
       try await b.value
@@ -56,12 +56,12 @@ import Testing
         try await db.read { tx in
           let first: Int64? =
             afterFirstSelect ? try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"] : nil
-          latch.hold()
+          try latch.hold()
           let second: Int64? = try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"]
           return [first, second]
         }
       }
-      await latch.waitEntered()
+      try await latch.waitEntered()
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
       latch.release()
       #expect(try await read.value == [afterFirstSelect ? 0 : nil, 0])
@@ -103,7 +103,7 @@ import Testing
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
         }
       }
-      await offPool(started)
+      try await offPool(started)
       task.cancel()
       go.signal()
       await #expect(throws: CancellationError.self) { try await task.value }
@@ -120,10 +120,10 @@ import Testing
       let holder = Task {
         try await db.write { tx in
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
-          latch.hold()
+          try latch.hold()
         }
       }
-      await latch.waitEntered()
+      try await latch.waitEntered()
       let queued = Task {
         try await db.write { tx in
           ran.add()
@@ -152,12 +152,12 @@ import Testing
       let task = Task {
         try await db.write { tx in
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
-          latch.hold()
+          try latch.hold()
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
           return "done"
         }
       }
-      await latch.waitEntered()
+      try await latch.waitEntered()
       task.cancel()
       latch.release()
       #expect(
@@ -173,8 +173,8 @@ import Testing
       let db = try await freshDatabase(folder, readers: 1)
       let latch = Latch()
       let ran = Counter()
-      let holder = Task { try await db.read { _ in latch.hold() } }
-      await latch.waitEntered()
+      let holder = Task { try await db.read { _ in try latch.hold() } }
+      try await latch.waitEntered()
       let queued = Task { try await db.read { _ in ran.add() } }
       while db.queuedReads == 0, !Task.isCancelled { await Task.yield() }
       queued.cancel()
@@ -280,11 +280,11 @@ import Testing
       let db = try await freshDatabase(folder, readers: width + 2)
       let latches = (0..<width + 3).map { _ in Latch() }
       try await withThrowingTaskGroup(of: Void.self) { group in
-        group.addTask { try await db.write { _ in latches[0].hold() } }
+        group.addTask { try await db.write { _ in try latches[0].hold() } }
         for latch in latches.dropFirst() {
-          group.addTask { try await db.read { _ in latch.hold() } }
+          group.addTask { try await db.read { _ in try latch.hold() } }
         }
-        for latch in latches { await latch.waitEntered() }
+        for latch in latches { try await latch.waitEntered() }
         // every body is held now; an unrelated task, on the pool, still finishes
         let unrelated = await Task.detached { (0..<1000).reduce(0, +) }.value
         #expect(unrelated == 499_500)
