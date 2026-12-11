@@ -100,6 +100,19 @@ func compile(_ body: String, in folder: URL) throws -> Compiled {
       "Sendable"
     ),
     (
+      "a String given as SQL",
+      "let sql = \"DELETE FROM t\" + String(1)\n_ = try await db.write { tx in try tx.execute(sql) }",
+      "cannot convert value of type 'String' to expected argument type 'SQL'"
+    ),
+    (
+      "a value outside the closed set interpolated",
+      """
+      enum Kind: String { case a }
+      _ = try await db.read { tx in try tx.rows("SELECT 1 AS x WHERE 'a' = \\(Kind.a)") }
+      """,
+      "interpolate this value's rawValue"
+    ),
+    (
       "an execute in a read",
       "_ = try await db.read { tx in try tx.execute(\"DELETE FROM t\") }",
       "'SQLiteReadTx' has no member 'execute'"

@@ -27,7 +27,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible {
   case severalStatements(sql: String)
   /// A body's statement would begin, commit, roll back or make a savepoint: `write` owns the transaction.
   case transactionControl(sql: String)
-  /// The binds given are not as many as the statement's parameters.
+  /// The statement has parameters written by hand (`?`, `?1`, `:name`) that no interpolated value fills.
   case bindCount(sql: String, parameters: Int, binds: Int)
   /// `execute` or `insert` was given a statement that returns rows, or `rows` or `row` one that returns none.
   case wrongCall(sql: String, returnsRows: Bool)
@@ -69,7 +69,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible {
     case .transactionControl(let sql):
       "a body may not begin, commit, roll back or make a savepoint: \(quoted(sql)); write's transaction ends with the body, and a throw rolls it back"
     case .bindCount(let sql, let parameters, let binds):
-      "\(quoted(sql)) has \(parameters) parameters and was given \(binds) binds; give one bind per parameter (?NNN counts once)"
+      "\(quoted(sql)) has \(parameters) parameters and \(binds) interpolated values: write each value where it goes as \\(value), never a ? by hand"
     case .wrongCall(let sql, let returnsRows):
       returnsRows
         ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row, not execute or insert"

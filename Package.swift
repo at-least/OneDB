@@ -21,12 +21,9 @@ let package = Package(
         .define("SQLITE_THREADSAFE", to: "2"),
         // a double-quoted string is an identifier, never a string literal: a misspelt column is an error
         .define("SQLITE_DQS", to: "0"),
-        // every connection enforces foreign keys and syncs each commit: the one place that sets them
+        // every connection enforces foreign keys: the one place that sets it (each commit is synced by SQLite's own
+        // default, FULL; the test `eachConnectionIsConfiguredAsStated` pins both)
         .define("SQLITE_DEFAULT_FOREIGN_KEYS", to: "1"),
-        .define("SQLITE_DEFAULT_SYNCHRONOUS", to: "2"),
-        .define("SQLITE_DEFAULT_WAL_SYNCHRONOUS", to: "2"),
-        // sqrt, log, pow and the rest: SQL may call them
-        .define("SQLITE_ENABLE_MATH_FUNCTIONS"),
         // what no caller may reach: deprecated interfaces, loadable extensions, shared cache (URI filenames stay off
         // as SQLite's default leaves them, SQLITE_USE_URI undefined: defining it 0 would make compile_options say
         // "USE_URI"; no connection is opened with SQLITE_OPEN_URI)
@@ -38,9 +35,7 @@ let package = Package(
         // POSIX advisory locks on every platform (Apple's default would pick a style by file system)
         .define("SQLITE_ENABLE_LOCKING_STYLE", to: "0"),
         .define("NDEBUG", .when(configuration: .release)),
-      ],
-      // the math functions call libm, which glibc keeps apart
-      linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux]))]),
+      ]),
     .target(name: "SwiftSQLite", dependencies: ["CSwiftSQLite"], swiftSettings: strict),
     // a child the crash test starts and kills mid-transaction
     .executableTarget(

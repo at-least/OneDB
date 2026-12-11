@@ -9,8 +9,8 @@ import Testing
   @Test func aSecondStatementInOneCallIsRefusedAndNothingRuns() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let sql = "INSERT INTO \"t\" (\"x\") VALUES (1); INSERT INTO \"t\" (\"x\") VALUES (2)"
-      await #expect(throws: SQLiteError.severalStatements(sql: sql)) {
+      let sql: SQL = "INSERT INTO \"t\" (\"x\") VALUES (1); INSERT INTO \"t\" (\"x\") VALUES (2)"
+      await #expect(throws: SQLiteError.severalStatements(sql: sql.text)) {
         try await db.write { tx in try tx.execute(sql) }
       }
       #expect(try await count(db) == 0)
@@ -29,7 +29,7 @@ import Testing
       await #expect(throws: SQLiteError.transactionControl(sql: control)) {
         try await db.write { tx in
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
-          try tx.execute(control)
+          try tx.execute(SQL(trusted: control))
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
         }
       }
@@ -39,19 +39,14 @@ import Testing
     }
   }
 
-  @Test func bindsAreOnePerParameter() async throws {
+  @Test func aParameterWrittenByHandIsRefused() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let two = "INSERT INTO \"t\" (\"x\") VALUES (? + ?)"
-      await #expect(throws: SQLiteError.bindCount(sql: two, parameters: 2, binds: 1)) {
-        try await db.write { tx in try tx.execute(two, [1]) }
+      let two: SQL = "INSERT INTO \"t\" (\"x\") VALUES (? + \(1))"
+      await #expect(throws: SQLiteError.bindCount(sql: two.text, parameters: 2, binds: 1)) {
+        try await db.write { tx in try tx.execute(two) }
       }
-      await #expect(throws: SQLiteError.bindCount(sql: two, parameters: 2, binds: 3)) {
-        try await db.write { tx in try tx.execute(two, [1, 2, 3]) }
-      }
-      // ?1 twice is one parameter
-      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (?1 + ?1)", [4]) }
-      #expect(try await db.read { tx in try tx.row("SELECT \"x\" FROM \"t\"")?["x"] } == Int64(8))
+      #expect(try await count(db) == 0)
     }
   }
 
@@ -61,8 +56,8 @@ import Testing
       await #expect(throws: SQLiteError.wrongCall(sql: "SELECT 1 AS \"x\"", returnsRows: true)) {
         try await db.write { tx in try tx.execute("SELECT 1 AS \"x\"") }
       }
-      let insert = "INSERT INTO \"t\" (\"x\") VALUES (1)"
-      await #expect(throws: SQLiteError.wrongCall(sql: insert, returnsRows: false)) {
+      let insert: SQL = "INSERT INTO \"t\" (\"x\") VALUES (1)"
+      await #expect(throws: SQLiteError.wrongCall(sql: insert.text, returnsRows: false)) {
         try await db.write { tx in _ = try tx.rows(insert) }
       }
       #expect(try await count(db) == 0)
@@ -78,8 +73,8 @@ import Testing
   @Test func aCallWithNoStatementIsRefused() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      for sql in ["", "  ", "-- nothing here"] {
-        await #expect(throws: SQLiteError.noStatement(sql: sql)) {
+      for sql in ["", "  ", "-- nothing here"] as [SQL] {
+        await #expect(throws: SQLiteError.noStatement(sql: sql.text)) {
           try await db.write { tx in try tx.execute(sql) }
         }
       }
@@ -122,8 +117,8 @@ import Testing
           "CREATE TRIGGER \"logged\" AFTER INSERT ON \"named\" BEGIN INSERT INTO \"log\" (\"id\", \"x\") VALUES (NEW.\"id\" + 100, NEW.\"name\"); END"
         )
         return [
-          try tx.insert("INSERT INTO \"named\" (\"name\") VALUES (?)", ["a"]),
-          try tx.insert("INSERT INTO \"named\" (\"name\") VALUES (?), (?)", ["b", "c"]),
+          try tx.insert("INSERT INTO \"named\" (\"name\") VALUES (\("a"))"),
+          try tx.insert("INSERT INTO \"named\" (\"name\") VALUES (\("b")), (\("c"))"),
         ]
       }
       #expect(ids == [1, 3], "the statement's own row, not its trigger's")
@@ -132,16 +127,23 @@ import Testing
         "INSERT INTO \"named\" (\"name\") VALUES ('a') ON CONFLICT (\"name\") DO UPDATE SET \"n\" = \"n\" + 1",
         "INSERT INTO \"named\" (\"name\") SELECT 'd' WHERE NOT EXISTS (SELECT 1 FROM \"named\")",
         "UPDATE \"named\" SET \"n\" = 5 WHERE \"name\" = 'b'",
-      ] {
-        await #expect(throws: SQLiteError.nothingInserted(sql: sql)) {
+      ] as [SQL] {
+        await #expect(throws: SQLiteError.nothingInserted(sql: sql.text)) {
           try await db.write { tx in try tx.insert(sql) }
         }
       }
       // a statement that may insert nothing answers through RETURNING: no row, or the row's id
-      let returning =
-        "INSERT INTO \"named\" (\"name\") SELECT ? WHERE NOT EXISTS (SELECT 1 FROM \"named\" WHERE \"name\" = ?) RETURNING \"id\""
+      @Sendable func insertingUnlessNamed(_ name: String) -> SQL {
+        """
+        INSERT INTO "named" ("name") SELECT \(name) WHERE NOT EXISTS (SELECT 1 FROM "named" WHERE "name" = \(name))
+        RETURNING "id"
+        """
+      }
       let found: [Int64?] = try await db.write { tx in
-        [try tx.row(returning, ["a", "a"])?["id"], try tx.row(returning, ["e", "e"])?["id"]]
+        [
+          try tx.row(insertingUnlessNamed("a"))?["id"],
+          try tx.row(insertingUnlessNamed("e"))?["id"],
+        ]
       }
       #expect(found == [nil, 4])
     }
@@ -151,7 +153,8 @@ import Testing
   @Test func userVersionIsWrittenInAWriteAndRolledBackWithIt() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      try await db.write { tx in try tx.execute("PRAGMA user_version = 3") }
+      let steps: Int64 = 3
+      try await db.write { tx in try tx.execute("PRAGMA user_version = \(literal: steps)") }
       await #expect(throws: CancellationError.self) {
         try await db.write { tx in
           try tx.execute("PRAGMA user_version = 4")
@@ -168,8 +171,8 @@ import Testing
   @Test func aReadMayNotWrite() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let sql = "INSERT INTO \"t\" (\"x\") VALUES (1) RETURNING \"x\""
-      await #expect(throws: SQLiteError.writeInRead(sql: sql)) {
+      let sql: SQL = "INSERT INTO \"t\" (\"x\") VALUES (1) RETURNING \"x\""
+      await #expect(throws: SQLiteError.writeInRead(sql: sql.text)) {
         _ = try await db.read { tx in try tx.rows(sql) }
       }
       #expect(try await count(db) == 0)
@@ -180,8 +183,8 @@ import Testing
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2)") }
-      let sql = "SELECT \"x\" FROM \"t\""
-      await #expect(throws: SQLiteError.severalRows(sql: sql)) {
+      let sql: SQL = "SELECT \"x\" FROM \"t\""
+      await #expect(throws: SQLiteError.severalRows(sql: sql.text)) {
         _ = try await db.read { tx in try tx.row(sql) }
       }
       #expect(
@@ -264,7 +267,8 @@ import Testing
         for name in [
           "foreign_keys", "synchronous", "recursive_triggers", "query_only", "busy_timeout",
         ] {
-          out[name] = try tx.row("PRAGMA \(name)")?[name == "busy_timeout" ? "timeout" : name]
+          out[name] = try tx.row(SQL(trusted: "PRAGMA \(name)"))?[
+            name == "busy_timeout" ? "timeout" : name]
         }
         return out
       }

@@ -1,0 +1,106 @@
+// A statement's values are parameters, never text: what is interpolated into a SQL literal cannot change the statement.
+import Foundation
+import SwiftSQLite
+import Testing
+
+@Suite struct SQLTests {
+  @Test func anInterpolatedValueIsBoundNeverSpliced() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let hostile = "x'); DELETE FROM \"t\"; --"
+      let sql: SQL = "SELECT \(hostile) AS \"said\", \(7) AS \"n\""
+      #expect(sql.text == "SELECT ? AS \"said\", ? AS \"n\"")
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))")
+        try tx.execute("CREATE TABLE \"said\" (\"words\" TEXT NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"said\" (\"words\") VALUES (\(hostile))")
+      }
+      let back: String? = try await db.read { tx in
+        try tx.row("SELECT \"words\" FROM \"said\" WHERE \"words\" = \(hostile)")?["words"]
+      }
+      #expect(back == hostile)
+      #expect(try await count(db) == 1)
+    }
+  }
+
+  @Test func aListIsOneParameterWhateverItsLength() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3), (40000)")
+        try tx.execute("CREATE TABLE \"names\" (\"name\" TEXT NOT NULL) STRICT")
+        for name in ["a", "it's", "say \"hi\"", "back\\slash", "tab\there", "雪"] {
+          try tx.execute("INSERT INTO \"names\" (\"name\") VALUES (\(name))")
+        }
+      }
+      @Sendable func xs(_ sql: SQL) async throws -> [Int64] {
+        try await db.read { tx in try tx.rows(sql).map { try $0["x"] } }
+      }
+      let some: [Int64] = [3, 1, 99]
+      let none: [Int64] = []
+      // more values than SQLite takes parameters (32,766)
+      let many = Array(Int64(2)...40_000)
+      #expect(
+        try await xs("SELECT \"x\" FROM \"t\" WHERE \"x\" IN (\(some)) ORDER BY \"x\"") == [1, 3])
+      #expect(try await xs("SELECT \"x\" FROM \"t\" WHERE \"x\" IN (\(none))") == [])
+      #expect(
+        try await xs("SELECT \"x\" FROM \"t\" WHERE \"x\" NOT IN (\(none)) ORDER BY \"x\"")
+          == [1, 2, 3, 40_000])
+      #expect(
+        try await xs("SELECT \"x\" FROM \"t\" WHERE \"x\" IN (\(many)) ORDER BY \"x\"")
+          == [2, 3, 40_000])
+      let wanted = ["it's", "say \"hi\"", "back\\slash", "tab\there", "雪", "absent"]
+      let found: [String] = try await db.read { tx in
+        try tx.rows(
+          "SELECT \"name\" FROM \"names\" WHERE \"name\" IN (\(wanted)) ORDER BY \"rowid\""
+        )
+        .map { try $0["name"] }
+      }
+      #expect(found == ["it's", "say \"hi\"", "back\\slash", "tab\there", "雪"])
+    }
+  }
+
+  @Test func anIdentifierIsQuotedAndItsQuoteDoubled() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let table = "odd\" name"
+      let sql: SQL = "CREATE TABLE \(identifier: table) (\(identifier: "x") INTEGER) STRICT"
+      #expect(sql.text == "CREATE TABLE \"odd\"\" name\" (\"x\" INTEGER) STRICT")
+      let names: [String] = try await db.write { tx in
+        try tx.execute(sql)
+        return try tx.rows("SELECT \"name\" FROM \"sqlite_schema\" WHERE \"name\" = \(table)").map {
+          try $0["name"]
+        }
+      }
+      #expect(names == [table])
+    }
+  }
+
+  /// A condition made once and used inside two statements keeps its values in their places.
+  @Test func aPartMadeElsewhereBringsItsValuesInOrder() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3), (4)")
+      }
+      let between: SQL = "\"x\" > \(1) AND \"x\" < \(4)"
+      let sql: SQL =
+        "SELECT \"x\" + \(10) AS \"x\" FROM \"t\" WHERE \(sql: between) AND \"x\" <> \(3)"
+      #expect(
+        sql.text
+          == "SELECT \"x\" + ? AS \"x\" FROM \"t\" WHERE \"x\" > ? AND \"x\" < ? AND \"x\" <> ?")
+      let xs: [Int64] = try await db.read { tx in try tx.rows(sql).map { try $0["x"] } }
+      #expect(xs == [12])
+    }
+  }
+
+  @Test func aDateOutsideItsYearsIsRefusedWhenItsStatementRuns() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let late = Date(timeIntervalSinceReferenceDate: 252_423_993_600)
+      await #expect(throws: SQLiteError.dateOutOfRange(late)) {
+        try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(late))") }
+      }
+    }
+  }
+}

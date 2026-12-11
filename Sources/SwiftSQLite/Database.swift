@@ -109,18 +109,14 @@ public class SQLiteReadTx {
   }
 
   /// Every row of one statement that returns rows.
-  public func rows(_ sql: String, _ binds: [(any SQLiteConvertible)?] = []) throws(SQLiteError)
-    -> [SQLiteRow]
-  {
-    try open(sql).rows(sql, binds, readOnly: !writes, atMostOne: false)
+  public func rows(_ sql: SQL) throws(SQLiteError) -> [SQLiteRow] {
+    try open(sql.text).rows(sql.text, sql.binds, readOnly: !writes, atMostOne: false)
   }
 
   /// The one row of a statement that returns at most one, or nil; a second row is refused (`severalRows`), never
   /// dropped.
-  public func row(_ sql: String, _ binds: [(any SQLiteConvertible)?] = []) throws(SQLiteError)
-    -> SQLiteRow?
-  {
-    try open(sql).rows(sql, binds, readOnly: !writes, atMostOne: true).first
+  public func row(_ sql: SQL) throws(SQLiteError) -> SQLiteRow? {
+    try open(sql.text).rows(sql.text, sql.binds, readOnly: !writes, atMostOne: true).first
   }
 }
 
@@ -131,17 +127,13 @@ public final class SQLiteWriteTx: SQLiteReadTx {
   /// Runs one statement that returns no rows; the rows it changed itself (a trigger's and a cascade's not counted;
   /// 0 for a statement that is no INSERT, UPDATE or DELETE).
   @discardableResult
-  public func execute(_ sql: String, _ binds: [(any SQLiteConvertible)?] = []) throws(SQLiteError)
-    -> Int
-  {
-    try open(sql).execute(sql, binds)
+  public func execute(_ sql: SQL) throws(SQLiteError) -> Int {
+    try open(sql.text).execute(sql.text, sql.binds)
   }
 
   /// Runs one statement that inserts a row and returns no rows; the rowid of the row it inserted (the last, of
   /// several). A statement that inserted none is refused (`nothingInserted`), never answered with an earlier row's id.
-  public func insert(_ sql: String, _ binds: [(any SQLiteConvertible)?] = []) throws(SQLiteError)
-    -> Int64
-  {
-    try open(sql).insert(sql, binds)
+  public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 {
+    try open(sql.text).insert(sql.text, sql.binds)
   }
 }

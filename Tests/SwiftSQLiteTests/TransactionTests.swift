@@ -235,8 +235,8 @@ import Testing
           "CREATE TRIGGER \"no9\" BEFORE INSERT ON \"t\" WHEN NEW.\"x\" = 9 BEGIN SELECT RAISE(ROLLBACK, 'no 9'); END"
         )
       }
-      let next = "INSERT INTO \"t\" (\"x\") VALUES (2)"
-      await #expect(throws: SQLiteError.rolledBack(sql: next)) {
+      let next: SQL = "INSERT INTO \"t\" (\"x\") VALUES (2)"
+      await #expect(throws: SQLiteError.rolledBack(sql: next.text)) {
         try await db.write { tx in
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
           do { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (9)") } catch {}

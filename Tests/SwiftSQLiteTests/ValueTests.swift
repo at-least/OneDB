@@ -4,7 +4,7 @@ import SwiftSQLite
 import Testing
 
 /// muse's time column: TEXT holding exactly GRDB's form (SPEC 4.1).
-let timeTable = """
+let timeTable: SQL = """
   CREATE TABLE "times" ("at" TEXT NOT NULL CHECK (strftime('%Y-%m-%d %H:%M:%f', "at") IS "at")) STRICT
   """
 
@@ -37,7 +37,7 @@ let timeTable = """
       let made = try #require(Date(sqliteValue: .text("2026-12-11 14:40:00.123")))
       let back: Date = try await db.write { tx in
         try tx.execute(timeTable)
-        try tx.execute("INSERT INTO \"times\" (\"at\") VALUES (?)", [made])
+        try tx.execute("INSERT INTO \"times\" (\"at\") VALUES (\(made))")
         return try #require(try tx.row("SELECT \"at\" FROM \"times\""))["at"]
       }
       #expect(back == made)
@@ -73,10 +73,10 @@ let timeTable = """
         try tx.execute("CREATE TABLE \"loose\" (\"at\" TEXT NOT NULL) STRICT")
         try tx.execute("INSERT INTO \"loose\" (\"at\") VALUES ('2026-12-11T14:40:00.123Z')")
       }
-      let sql = "SELECT \"at\" FROM \"loose\""
+      let sql: SQL = "SELECT \"at\" FROM \"loose\""
       await #expect(
         throws: SQLiteError.mismatch(
-          column: "at", sql: sql, wanted: Date.sqliteTypeName,
+          column: "at", sql: sql.text, wanted: Date.sqliteTypeName,
           found: .text("2026-12-11T14:40:00.123Z"))
       ) {
         _ = try await db.read { tx -> Date in try #require(try tx.row(sql))["at"] }
@@ -87,18 +87,15 @@ let timeTable = """
   @Test func everyKindBindsAndReadsBack() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
+      let none: Int64? = nil
       let row = try await db.write { tx in
         try #require(
           try tx.row(
             """
-            SELECT ? AS "i64", ? AS "int", ? AS "real", ? AS "yes", ? AS "text", ? AS "empty", ? AS "nul",
-              ? AS "blob", ? AS "noBytes", ? AS "none", ? AS "value", ? AS "optional"
-            """,
-            [
-              Int64.max, -7, 0.5, true, "雪 ok", "", "a\u{0}b", Data([0, 1, 255]), Data(), nil,
-              SQLiteValue.real(2),
-              Int64?.none,
-            ]))
+            SELECT \(Int64.max) AS "i64", \(-7) AS "int", \(0.5) AS "real", \(true) AS "yes", \("雪 ok") AS "text",
+              \("") AS "empty", \("a\u{0}b") AS "nul", \(Data([0, 1, 255])) AS "blob", \(Data()) AS "noBytes",
+              \(SQLiteValue.null) AS "none", \(SQLiteValue.real(2)) AS "value", \(none) AS "optional"
+            """))
       }
       #expect(try row["i64"] == Int64.max)
       #expect(try row["int"] == -7)
@@ -124,47 +121,53 @@ let timeTable = """
   @Test func aReadThatDoesNotFitIsRefusedNamingColumnAndSQL() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let sql =
+      let sql: SQL =
         "SELECT 1 AS \"one\", 'x' AS \"text\", NULL AS \"nothing\", 2.5 AS \"real\", 2 AS \"two\", 1 AS \"one\""
       let row = try await db.read { tx in try #require(try tx.row(sql)) }
       #expect(
         throws: SQLiteError.noSuchColumn(
-          column: "missing", sql: sql, columns: ["one", "text", "nothing", "real", "two", "one"])
+          column: "missing", sql: sql.text,
+          columns: ["one", "text", "nothing", "real", "two", "one"])
       ) {
         _ = try row["missing"] as Int64
       }
-      #expect(throws: SQLiteError.ambiguousColumn(column: "one", sql: sql)) {
+      #expect(throws: SQLiteError.ambiguousColumn(column: "one", sql: sql.text)) {
         _ = try row["one"] as Int64
       }
       #expect(
-        throws: SQLiteError.mismatch(column: "nothing", sql: sql, wanted: "Int64", found: .null)
+        throws: SQLiteError.mismatch(
+          column: "nothing", sql: sql.text, wanted: "Int64", found: .null)
       ) {
         _ = try row["nothing"] as Int64
       }
       #expect(
-        throws: SQLiteError.mismatch(column: "text", sql: sql, wanted: "Int64", found: .text("x"))
+        throws: SQLiteError.mismatch(
+          column: "text", sql: sql.text, wanted: "Int64", found: .text("x"))
       ) {
         _ = try row["text"] as Int64
       }
       #expect(
-        throws: SQLiteError.mismatch(column: "real", sql: sql, wanted: "Int64?", found: .real(2.5))
+        throws: SQLiteError.mismatch(
+          column: "real", sql: sql.text, wanted: "Int64?", found: .real(2.5))
       ) {
         _ = try row["real"] as Int64?
       }
       #expect(
-        throws: SQLiteError.mismatch(column: "two", sql: sql, wanted: "Bool", found: .integer(2))
+        throws: SQLiteError.mismatch(
+          column: "two", sql: sql.text, wanted: "Bool", found: .integer(2))
       ) {
         _ = try row["two"] as Bool
       }
       #expect(
-        throws: SQLiteError.mismatch(column: "two", sql: sql, wanted: "String", found: .integer(2))
+        throws: SQLiteError.mismatch(
+          column: "two", sql: sql.text, wanted: "String", found: .integer(2))
       ) {
         _ = try row["two"] as String
       }
       #expect(try row["two"] as Double == 2)
       #expect(try row["nothing"] as String? == nil)
       #expect(
-        "\(SQLiteError.mismatch(column: "nothing", sql: sql, wanted: "Int64", found: .null))"
+        "\(SQLiteError.mismatch(column: "nothing", sql: sql.text, wanted: "Int64", found: .null))"
           .contains("Int64?"))
     }
   }
