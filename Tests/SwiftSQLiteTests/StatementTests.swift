@@ -205,7 +205,7 @@ import Testing
         return try (tx is SQLiteWriteTx ? names + ["journal_mode"] : names).map {
           let row = try tx.row(SQL(trusted: "PRAGMA \($0)"))
           let name = $0 == "busy_timeout" ? "timeout" : $0
-          return "\($0) \(try row?[name] ?? SQLiteValue.null)"
+          return "\($0) \(try row?[name] as SQLiteValue? ?? .null)"
         }
       }
       let writerBefore = try await db.write { tx in try settings(tx) }
@@ -489,9 +489,9 @@ import Testing
       } catch SQLiteError.busy(let failure) {
         #expect(failure.code == 5)
         #expect(failure.sql == "BEGIN IMMEDIATE")
-        // in the caller's words: it wrote db.write, never BEGIN IMMEDIATE
+        // in the caller's words: it wrote a write, never BEGIN IMMEDIATE
         let words = SQLiteError.busy(failure).description
-        #expect(words.hasPrefix("db.write could not start"))
+        #expect(words.hasPrefix("the write could not start"))
         #expect(!words.contains("BEGIN IMMEDIATE"))
       }
       latch.release()

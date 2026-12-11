@@ -131,11 +131,6 @@ private final class Anchor {}
         "a body is synchronous: inside it read and write with the tx it was given"
       ),
       (
-        "an Optional SQLiteValue interpolated",
-        "let v: SQLiteValue? = nil\n_ = try await db.read { tx in try tx.rows(\"SELECT \\(v) AS x\") }",
-        "SQLiteValue (whose .null is a NULL)"
-      ),
-      (
         "a value outside the closed set interpolated",
         """
         enum Kind: String { case a }

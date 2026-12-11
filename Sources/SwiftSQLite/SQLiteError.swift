@@ -83,11 +83,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .busy(let f):
       // BEGIN IMMEDIATE is the package's, not a statement the caller wrote
       f.sql == "BEGIN IMMEDIATE"
-        ? "db.write could not start (\(f.extendedCode)): \(f.message); another process held this file's write lock past the busy timeout: call again, or end that process's transaction"
+        ? "the write could not start (\(f.extendedCode)): \(f.message); another connection, of this process or another, held this file's write lock past the busy timeout: call again, or end that connection's transaction"
         : "SQLite is busy (\(f.extendedCode)): \(f.message), for \(quoted(f.sql)); another connection held the lock past the busy timeout"
     case .constraint(let f):
       f.sql == "COMMIT"
-        ? "SQLite refused the commit of this write by a constraint (\(f.extendedCode)): \(f.message); a row the body wrote refers to a row that is not there, and nothing was committed"
+        ? "SQLite refused the commit of this write by a constraint (\(f.extendedCode)): \(f.message); a row is left referring to a row that is not there, and nothing was committed"
         : "SQLite refused by a constraint (\(f.extendedCode)): \(f.message), for \(quoted(f.sql))"
     case .failed(let f):
       "SQLite failed (\(f.extendedCode)): \(f.message), for \(quoted(f.sql))"

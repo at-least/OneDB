@@ -75,6 +75,7 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     public mutating func appendInterpolation(_ value: Date) { bind(value) }
     public mutating func appendInterpolation(_ value: Date?) { bind(value) }
     public mutating func appendInterpolation(_ value: SQLiteValue) { bind(value) }
+    public mutating func appendInterpolation(_ value: SQLiteValue?) { bind(value) }
 
     private mutating func bind(_ value: (any SQLiteConvertible)?) {
       binds.append(value)
@@ -86,7 +87,7 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     @available(
       *, unavailable,
       message:
-        "a value interpolated into SQL is bound as Int64, Int, Double, Bool, String, Data, Date (or an Optional of one), SQLiteValue (whose .null is a NULL), or is a list [Int64] or [String]: convert this value to one of them (an enum's or an id's rawValue, Int64(x), String(x), a list of another element as ids.map(Int64.init) or ids.map(\\.uuidString)), or write \\(identifier:) for a name, \\(sql:) for a part of a statement, \\(literal:) for an integer where SQLite takes no parameter"
+        "a value interpolated into SQL is bound as Int64, Int, Double, Bool, String, Data, Date or SQLiteValue (or an Optional of one), or is a list [Int64] or [String]: convert this value to one of them (an enum's or an id's rawValue, Int64(x), String(x), a list of another element as ids.map(Int64.init) or ids.map(\\.uuidString)), or write \\(identifier:) for a name, \\(sql:) for a part of a statement, \\(literal:) for an integer where SQLite takes no parameter"
     )
     public mutating func appendInterpolation<T>(_ value: T) {}
 

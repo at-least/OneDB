@@ -69,9 +69,9 @@ The compiler refuses:
 - the transaction value leaving its body: captured by a `Task`, kept in a variable outside, or returned;
 - a `String` given where SQL is asked: a statement is a `SQL` value, made from a string literal (kept in a constant
   as `let q: SQL = "…"`);
-- a value of a type outside the closed set (Int64, Int, Double, Bool, String, Data, Date, an Optional of one,
-  SQLiteValue, a list `[Int64]` or `[String]`) interpolated into SQL or read from a row: the set has no way in for a
-  type of your own, which goes through its `rawValue`;
+- a value of a type outside the closed set (Int64, Int, Double, Bool, String, Data, Date, SQLiteValue, an Optional of
+  one, a list `[Int64]` or `[String]`) interpolated into SQL or read from a row: the set has no way in for a type of
+  your own, which goes through its `rawValue`;
 - `execute` inside a read;
 - `insert`: an inserted row's id is read with `RETURNING`.
 

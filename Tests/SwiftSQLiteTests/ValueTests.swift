@@ -118,6 +118,8 @@ let timeTable: SQL = """
       #expect(try row["none"] as Int64? == nil)
       #expect(try row["value"] == 2.0)
       #expect(try row["optional"] as SQLiteValue == .null)
+      let asOptional: SQLiteValue? = try row["optional"]
+      #expect(asOptional == nil, "a NULL read into an Optional is nil, never .some(.null)")
       #expect(throws: SQLiteError.self, "no Double holds Int64.max exactly: refused, not rounded") {
         _ = try row["i64"] as Double
       }
