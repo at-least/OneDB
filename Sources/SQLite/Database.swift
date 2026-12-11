@@ -105,15 +105,17 @@ public final class SQLiteDatabase: Sendable {
     on connection: Connection, checkingForeignKeys: Bool, _ body: (SQLiteWriteTx) throws -> T
   ) throws -> T {
     try connection.control("BEGIN IMMEDIATE")
-    defer { connection.endWrite() }
-    let tx = SQLiteWriteTx(connection)
+    let notes = WriteNotes()
+    // once the transaction has ended, however it ended
+    defer { if notes.setsDeferral { connection.forgetKept() } }
+    let tx = SQLiteWriteTx(connection, notes: notes)
     do {
       let value = try body(tx)
       tx.end()
       // a body that caught the error SQLite rolled back on has nothing left to commit
       guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: "COMMIT") }
       // a body that caught that refusal still commits nothing temporary
-      if let sql = connection.madeTemporary { throw SQLiteError.connectionSetting(sql: sql) }
+      if let sql = notes.madeTemporary { throw SQLiteError.connectionSetting(sql: sql) }
       if checkingForeignKeys {
         let violations = try connection.foreignKeyViolations()
         guard violations.isEmpty else { throw SQLiteError.foreignKeyViolations(violations) }
@@ -146,7 +148,9 @@ public final class SQLiteDatabase: Sendable {
   public func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) throws -> T) async throws -> T {
     try await readers.perform { connection in
       try connection.control("BEGIN DEFERRED")
-      let tx = SQLiteReadTx(connection, writes: false)
+      // no notes: a read makes nothing temporary, and a deferral its statement set ends with its transaction on a
+      // connection that writes nothing
+      let tx = SQLiteReadTx(connection, notes: nil)
       do {
         // a deferred BEGIN takes no snapshot until the first read: read now, so the snapshot is the body's start
         _ = try connection.pragma("PRAGMA schema_version")
@@ -176,15 +180,28 @@ public final class SQLiteDatabase: Sendable {
   }
 }
 
+/// What the statements of one write left for its end: made when the write begins, read when its body has returned.
+final class WriteNotes {
+  /// The first statement of the write that left something in the temporary schema.
+  var madeTemporary: String?
+  /// A statement of the write gave `PRAGMA defer_foreign_keys` an argument. SQLite decides while it parses a
+  /// statement whether a foreign key's RESTRICT acts at once or at the commit, by `PRAGMA defer_foreign_keys` as it
+  /// stands then. Setting it makes SQLite parse every statement again; the end of the transaction, which sets it
+  /// back, does not: a statement kept from a write that deferred would defer in every later one. So the statements
+  /// kept are dropped when such a write ends.
+  var setsDeferral = false
+}
+
 /// A read's access to its snapshot, given only to `read`'s body (and, as `SQLiteWriteTx`, to `write`'s). It is not
 /// Sendable, so it cannot be captured by a Task, and it refuses every use once its body has returned.
 public class SQLiteReadTx {
   private var connection: Connection?
-  private let writes: Bool
+  /// Those of the write this is the transaction of; nil in a read, whose statements may not write.
+  fileprivate let notes: WriteNotes?
 
-  init(_ connection: Connection, writes: Bool) {
+  init(_ connection: Connection, notes: WriteNotes?) {
     self.connection = connection
-    self.writes = writes
+    self.notes = notes
   }
 
   func end() { connection = nil }
@@ -199,14 +216,16 @@ public class SQLiteReadTx {
   /// Every row of one statement that returns rows.
   public func rows(_ sql: SQL) throws(SQLiteError) -> [SQLiteRow] {
     try connection(for: sql.text).rows(
-      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: !writes, atMostOne: false)
+      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: notes == nil, atMostOne: false,
+      notes: notes)
   }
 
   /// The one row of a statement that returns at most one, or nil; a second row is refused (`severalRows`), never
   /// dropped.
   public func row(_ sql: SQL) throws(SQLiteError) -> SQLiteRow? {
     try connection(for: sql.text).rows(
-      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: !writes, atMostOne: true
+      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: notes == nil, atMostOne: true,
+      notes: notes
     ).first
   }
 
@@ -231,7 +250,7 @@ public class SQLiteReadTx {
 
 /// A write's access to its transaction, given only to `write`'s body.
 public final class SQLiteWriteTx: SQLiteReadTx {
-  init(_ connection: Connection) { super.init(connection, writes: true) }
+  init(_ connection: Connection, notes: WriteNotes) { super.init(connection, notes: notes) }
 
   /// Runs one statement that returns no rows; the rows it changed itself (a trigger's and a cascade's not counted;
   /// 0 for a statement that is no INSERT, UPDATE or DELETE). The id of an inserted row is read with RETURNING,
@@ -239,7 +258,8 @@ public final class SQLiteWriteTx: SQLiteReadTx {
   /// into an Optional, a column that is NULL is nil too).
   @discardableResult
   public func execute(_ sql: SQL) throws(SQLiteError) -> Int {
-    try connection(for: sql.text).execute(sql.text, binding: sql.binds, pieces: sql.pieces)
+    try connection(for: sql.text).execute(
+      sql.text, binding: sql.binds, pieces: sql.pieces, notes: notes)
   }
 
   /// A String is no statement. Without this, swiftc says only that a String is no SQL, and `SQL(trusted:)` is the
