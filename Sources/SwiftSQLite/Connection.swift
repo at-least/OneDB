@@ -323,9 +323,12 @@ final class Connection: @unchecked Sendable {
             String(cString: sqlite3_column_name(statement, $0))
           })
       columns = shared
-      rows.append(
-        SQLiteRow(
-          columns: shared, values: (0..<Int32(shared.names.count)).map { value(statement, $0) }))
+      var values: [SQLiteValue] = []
+      for (i, name) in shared.names.enumerated() {
+        guard let value = value(statement, Int32(i)) else { throw .notUTF8(column: name, sql: sql) }
+        values.append(value)
+      }
+      rows.append(SQLiteRow(columns: shared, values: values))
     }
   }
 
@@ -426,14 +429,17 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  private func value(_ statement: OpaquePointer, _ i: Int32) -> SQLiteValue {
+  /// A column's value; nil for TEXT whose bytes are no UTF-8, which a String cannot hold as they are.
+  private func value(_ statement: OpaquePointer, _ i: Int32) -> SQLiteValue? {
     switch sqlite3_column_type(statement, i) {
     case SQLITE_INTEGER: return .integer(sqlite3_column_int64(statement, i))
     case SQLITE_FLOAT: return .real(sqlite3_column_double(statement, i))
     case SQLITE_TEXT:
       guard let text = sqlite3_column_text(statement, i) else { return .text("") }
       let count = Int(sqlite3_column_bytes(statement, i))
-      return .text(String(decoding: UnsafeBufferPointer(start: text, count: count), as: UTF8.self))
+      return String(validating: UnsafeBufferPointer(start: text, count: count), as: UTF8.self).map {
+        .text($0)
+      }
     case SQLITE_BLOB:
       let count = Int(sqlite3_column_bytes(statement, i))
       guard let blob = sqlite3_column_blob(statement, i), count > 0 else { return .blob(Data()) }

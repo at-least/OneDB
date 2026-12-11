@@ -35,8 +35,9 @@ would begin or end a transaction or change its connection (a `PRAGMA` that sets,
 or trigger), when a read's statement would write, when `execute` is given a statement that returns rows or `rows` one
 that returns none, when a value was interpolated where SQLite takes no parameter (inside quotes, or in a name's
 place), and when the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values
-interpolated and no others. After the statement ran, a call is refused when `row` finds a second row, and when a
-column read does not hold the type asked for (the error names the column and the SQL).
+interpolated and no others. After the statement ran, a call is refused when `row` finds a second row, when a column
+read does not hold the type asked for (the error names the column and the SQL), and when a TEXT value is not UTF-8
+(its bytes are read as `Data` through `CAST(… AS BLOB)`).
 
 ## Use
 

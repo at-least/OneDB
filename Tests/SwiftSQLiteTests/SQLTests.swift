@@ -107,6 +107,29 @@ import Testing
     }
   }
 
+  /// SQLite stores as TEXT whatever bytes it is given (a CAST, another program). A String made of them would hold
+  /// U+FFFD where they are no UTF-8, and written back would change the row: the read is refused, and the bytes are
+  /// read as data.
+  @Test func textThatIsNotUTF8IsRefusedAndItsBytesAreReadAsData() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let bytes = Data([0x61, 0xFF, 0x62])
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"said\" (\"word\" TEXT NOT NULL) STRICT")
+        try tx.execute("INSERT INTO \"said\" (\"word\") VALUES (CAST(\(bytes) AS TEXT))")
+      }
+      let sql: SQL = "SELECT typeof(\"word\") AS \"type\", \"word\" FROM \"said\""
+      await #expect(throws: SQLiteError.notUTF8(column: "word", sql: sql.text)) {
+        _ = try await db.read { tx in try tx.rows(sql) }
+      }
+      let read: Data? = try await db.read { tx in
+        #expect(try tx.row("SELECT typeof(\"word\") AS \"type\" FROM \"said\"")?["type"] == "text")
+        return try tx.row("SELECT CAST(\"word\" AS BLOB) AS \"bytes\" FROM \"said\"")?["bytes"]
+      }
+      #expect(read == bytes)
+    }
+  }
+
   @Test func theSmallestAndLargestIntegersAreKeptWhole() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

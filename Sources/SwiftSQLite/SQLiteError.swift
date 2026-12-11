@@ -54,6 +54,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case writeInRead(sql: String)
   /// `row` found a second row.
   case severalRows(sql: String)
+  /// A TEXT value of the result is not UTF-8: no String holds its bytes as they are.
+  case notUTF8(column: String, sql: String)
   /// No column of the result has the name read.
   case noSuchColumn(column: String, sql: String, columns: [String])
   /// More than one column of the result has the name read.
@@ -115,6 +117,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row, not execute"
         : "\(quoted(sql)) returns no rows: run it with tx.execute inside db.write, not rows or row"
     case .writeInRead(let sql): "\(quoted(sql)) writes: run it inside db.write, not db.read"
+    case .notUTF8(let column, let sql):
+      "column \(quoted(column)) of \(quoted(sql)) holds TEXT that is not UTF-8, which a String would hold changed: select its bytes with CAST(… AS BLOB) and read them as Data"
     case .severalRows(let sql):
       "\(quoted(sql)) returned more than one row to tx.row: make it select one (a key, or ORDER BY … LIMIT 1), or read tx.rows"
     case .noSuchColumn(let column, let sql, let columns):
