@@ -9,13 +9,14 @@
   an error case whose words name the fix otherwise. Read swiftc's own words for the mistake first: where it says only
   "failed to produce diagnostic for expression", an `@available(*, unavailable, message:)` overload says the fix
   (SQL.swift has one).
-- A test that holds a body with a latch runs under its suite's time limit, so a deadlock fails in a minute.
-
+- A test's wait is bounded (Support.swift's `patience`) and throws when it runs out: a thread blocked for good is
+  ended by no time limit, and hangs the run.
 - SwiftSQLiteCheck reads sources by their syntax alone: a new way to write a statement (an interpolation label, a new
   method that takes `SQL`) is added to StatementCheck.swift and its fixture in the same change, or the check passes it
   over without a word.
 
 ## On macOS
 
-The mini's session runs the same gate (arm64), and builds for iOS: `xcodebuild -scheme <scheme> -destination
-'generic/platform=iOS' build`, with the scheme `xcodebuild -list` names.
+The mini's checkout is /Volumes/projects/swift-sqlite-package (its ~/projects/swift-sqlite is another project, an
+app), its session `swift-sqlite-dc`: `ask-mini swift-sqlite-dc "<message>"`. It runs the same gate (arm64), and builds
+for iOS: `xcodebuild -scheme SwiftSQLite -destination 'generic/platform=iOS' build`.
