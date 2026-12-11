@@ -64,8 +64,8 @@ let names: [String] = try await db.read { tx in
 - Every connection has a thread of its own, so a slow query never holds one of Swift's cooperative threads.
 - A list interpolated for `IN (\(ids))` is one parameter whatever its length. Its values are compared as they are:
   give a TEXT column a `[String]` and an INTEGER column an `[Int64]`.
-- Every statement is prepared for its call; none is kept between calls. Two hundred thousand single-row INSERTs in
-  one write took 1.6 to 1.9 times as long as with a statement kept prepared; a hundred rows per INSERT took the same.
+- A statement stays prepared after its call and is found again by its text, up to 128 on each connection, the one
+  used longest ago dropped first: a loop of one INSERT parses it once.
 - A `Date` is stored as the text `YYYY-MM-DD HH:MM:SS.SSS` in UTC, to the millisecond: it sorts as text and reads
   plainly in the `sqlite3` program.
 - Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a ten-second wait for

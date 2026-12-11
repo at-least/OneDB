@@ -1,6 +1,7 @@
-// One sqlite3 handle: opened, configured, and used by one thread at a time (its lane's, after the opener's). Every
-// statement is prepared for its call and finalized after it: nothing is kept between calls, so nothing grows with the
-// number of distinct statements a program writes.
+// One sqlite3 handle: opened, configured, and used by one thread at a time (its lane's, after the opener's). A
+// statement stays prepared after its call, found again by its text, up to `Connection.keptLimit` of them, the one
+// used longest ago dropped first: a statement run many times is parsed once, and what is kept cannot grow with the
+// number of distinct texts a program runs.
 import CSwiftSQLite
 import Foundation
 
@@ -52,6 +53,17 @@ final class Connection: @unchecked Sendable {
   let handle: OpaquePointer
   private let authorizer = Authorizer()
 
+  /// How many of a body's statements stay prepared.
+  static let keptLimit = 128
+  /// A body's statements by their text, each with the count `used` stood at when it last ran.
+  private var kept: [String: (statement: OpaquePointer, used: UInt64)] = [:]
+  private var used: UInt64 = 0
+  /// The package's own (BEGIN, COMMIT, ROLLBACK, its PRAGMAs): apart, since they were prepared with transaction
+  /// control allowed, and a body's `COMMIT` must meet the authorizer, not one of these.
+  private var ownKept: [String: OpaquePointer] = [:]
+  var keptCount: Int { kept.count }
+  func keeps(_ sql: String) -> Bool { kept[sql] != nil }
+
   init(path: String, writer: Bool, busyTimeout: Duration) throws(SQLiteError) {
     guard !path.isEmpty, path != ":memory:" else { throw .noFile(path: path) }
     var opened: OpaquePointer?
@@ -84,7 +96,44 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  func close() { sqlite3_close_v2(handle) }
+  func close() {
+    for (statement, _) in kept.values { sqlite3_finalize(statement) }
+    for statement in ownKept.values { sqlite3_finalize(statement) }
+    kept = [:]
+    ownKept = [:]
+    sqlite3_close_v2(handle)
+  }
+
+  /// The prepared statement of a body's `sql`: the one kept, or a new one, kept in place of the one used longest ago.
+  private func statement(for sql: String) throws(SQLiteError) -> OpaquePointer {
+    used += 1
+    if let found = kept[sql] {
+      kept[sql] = (found.statement, used)
+      return found.statement
+    }
+    let made = try prepare(sql)
+    if kept.count >= Self.keptLimit, let oldest = kept.min(by: { $0.value.used < $1.value.used }) {
+      sqlite3_finalize(oldest.value.statement)
+      kept[oldest.key] = nil
+    }
+    kept[sql] = (made, used)
+    return made
+  }
+
+  /// The package's own statement, kept.
+  private func ownStatement(for sql: String) throws(SQLiteError) -> OpaquePointer {
+    if let found = ownKept[sql] { return found }
+    let made = try prepare(sql)
+    ownKept[sql] = made
+    return made
+  }
+
+  /// Ends a statement's run and leaves it ready for its next: a statement not reset keeps its place among its rows,
+  /// and holds its connection's read of the file open.
+  private func rest(_ statement: OpaquePointer) {
+    sqlite3_reset(statement)
+    sqlite3_clear_bindings(statement)
+  }
 
   var inTransaction: Bool { sqlite3_get_autocommit(handle) == 0 }
 
@@ -92,8 +141,8 @@ final class Connection: @unchecked Sendable {
   func control(_ sql: String) throws(SQLiteError) {
     authorizer.allowControl = true
     defer { authorizer.allowControl = false }
-    let statement = try prepare(sql)
-    defer { sqlite3_finalize(statement) }
+    let statement = try ownStatement(for: sql)
+    defer { rest(statement) }
     var rc = sqlite3_step(statement)
     while rc == SQLITE_ROW { rc = sqlite3_step(statement) }
     guard rc == SQLITE_DONE else { throw failure(rc, sql) }
@@ -103,8 +152,8 @@ final class Connection: @unchecked Sendable {
   func pragma(_ sql: String) throws(SQLiteError) -> String {
     authorizer.allowControl = true
     defer { authorizer.allowControl = false }
-    let statement = try prepare(sql)
-    defer { sqlite3_finalize(statement) }
+    let statement = try ownStatement(for: sql)
+    defer { rest(statement) }
     let rc = sqlite3_step(statement)
     guard rc == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else {
       throw failure(rc, sql)
@@ -141,8 +190,8 @@ final class Connection: @unchecked Sendable {
   private func runWithoutRows(_ sql: String, _ binds: [(any SQLiteConvertible)?])
     throws(SQLiteError)
   {
-    let statement = try prepare(sql)
-    defer { sqlite3_finalize(statement) }
+    let statement = try statement(for: sql)
+    defer { rest(statement) }
     guard sqlite3_column_count(statement) == 0 else {
       throw .wrongCall(sql: sql, returnsRows: true)
     }
@@ -155,21 +204,33 @@ final class Connection: @unchecked Sendable {
   func rows(
     _ sql: String, _ binds: [(any SQLiteConvertible)?], readOnly: Bool, atMostOne: Bool
   ) throws(SQLiteError) -> [SQLiteRow] {
-    let statement = try prepare(sql)
-    defer { sqlite3_finalize(statement) }
+    let statement = try statement(for: sql)
+    defer { rest(statement) }
     if readOnly && sqlite3_stmt_readonly(statement) == 0 { throw .writeInRead(sql: sql) }
-    let count = sqlite3_column_count(statement)
-    guard count > 0 else { throw .wrongCall(sql: sql, returnsRows: false) }
+    guard sqlite3_column_count(statement) > 0 else {
+      throw .wrongCall(sql: sql, returnsRows: false)
+    }
     try bind(statement, binds, sql)
-    let columns = Columns(
-      sql: sql, names: (0..<count).map { String(cString: sqlite3_column_name(statement, $0)) })
+    var columns: Columns?
     var rows: [SQLiteRow] = []
     while true {
       let rc = sqlite3_step(statement)
       if rc == SQLITE_DONE { return rows }
       guard rc == SQLITE_ROW else { throw failure(rc, sql) }
       if atMostOne && !rows.isEmpty { throw .severalRows(sql: sql) }
-      rows.append(SQLiteRow(columns: columns, values: (0..<count).map { value(statement, $0) }))
+      // read once the statement has run: SQLite prepares a kept statement again when the schema changed since, and
+      // a `SELECT *` then has the table's columns of now
+      let shared =
+        columns
+        ?? Columns(
+          sql: sql,
+          names: (0..<sqlite3_column_count(statement)).map {
+            String(cString: sqlite3_column_name(statement, $0))
+          })
+      columns = shared
+      rows.append(
+        SQLiteRow(
+          columns: shared, values: (0..<Int32(shared.names.count)).map { value(statement, $0) }))
     }
   }
 

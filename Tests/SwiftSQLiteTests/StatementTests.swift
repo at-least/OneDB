@@ -365,6 +365,73 @@ import Testing
     #expect(throws: SQLiteError.noFile(path: "")) { _ = try SQLiteDatabase(path: "") }
   }
 
+  @Test func aKeptStatementRunsAgainFromItsStartWithItsNewValues() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder, readers: 1)
+      @Sendable func over(_ least: Int64) -> SQL {
+        "SELECT \"x\" FROM \"t\" WHERE \"x\" >= \(least) ORDER BY \"x\""
+      }
+      let seen = try await db.write { tx in
+        for x in [1, 2, 3] as [Int64] { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))") }
+        // left after its first row: the next run of the same text starts over
+        #expect(throws: SQLiteError.severalRows(sql: over(0).text)) { _ = try tx.row(over(1)) }
+        return try [over(1), over(3), over(2)].map { sql in
+          try tx.rows(sql).map { try $0["x"] as Int64 }
+        }
+      }
+      #expect(seen == [[1, 2, 3], [3], [2, 3]])
+    }
+  }
+
+  @Test func aKeptStatementHasTheColumnsOfTheSchemaAsItIsNow() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder, readers: 1)
+      let all: SQL = "SELECT * FROM \"t\""
+      @Sendable func columns(_ tx: SQLiteReadTx) throws -> [String] {
+        try tx.rows(all).map { row in
+          let y: Int64? = (try? row["y"]) ?? nil
+          return "x \(try row["x"] as Int64) y \(y.map(String.init) ?? "none")"
+        }
+      }
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      #expect(try await db.read { tx in try columns(tx) } == ["x 1 y none"])
+      #expect(try await db.write { tx in try columns(tx) } == ["x 1 y none"])
+      try await db.write { tx in
+        try tx.execute("ALTER TABLE \"t\" ADD COLUMN \"y\" INTEGER NOT NULL DEFAULT 7")
+      }
+      #expect(try await db.read { tx in try columns(tx) } == ["x 1 y 7"])
+      #expect(try await db.write { tx in try columns(tx) } == ["x 1 y 7"])
+    }
+  }
+
+  @Test func theStatementsKeptAreBoundedAndTheOneUsedLongestAgoGoesFirst() async throws {
+    try await withScratch { folder in
+      let connection = try Connection(
+        path: folder.appending(path: "kept.db").path, writer: true, busyTimeout: .seconds(1))
+      defer { connection.close() }
+      _ = try connection.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT", [])
+      let first = "INSERT INTO \"t\" (\"x\") VALUES (0)"
+      let again = "UPDATE \"t\" SET \"x\" = \"x\" WHERE \"x\" < 0"
+      // the CREATE, `again` and the INSERTs fill the limit exactly; `again` runs after each, so it is never the one
+      // used longest ago, though it was prepared before them all
+      _ = try connection.execute(again, [])
+      for n in 0..<(Connection.keptLimit - 2) {
+        _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (\(n))", [])
+        _ = try connection.execute(again, [])
+      }
+      #expect(connection.keptCount == Connection.keptLimit)
+      // two more: the CREATE goes, then the first INSERT
+      _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (-1)", [])
+      _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (-2)", [])
+      #expect(connection.keptCount == Connection.keptLimit)
+      #expect(connection.keeps(again))
+      #expect(!connection.keeps(first))
+      // dropped, and prepared again like any other
+      #expect(try connection.execute(first, []) == 1)
+      #expect(connection.keptCount == Connection.keptLimit)
+    }
+  }
+
   @Test func aFileThatCannotBeOpenedIsNamed() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "no-such-folder/test.db").path
