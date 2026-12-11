@@ -14,6 +14,5 @@
 
 ## On macOS
 
-The mini's checkout is /Volumes/projects/swift-sqlite-package (its ~/projects/swift-sqlite is another project, an
-app), its session `swift-sqlite-dc`: `ask-mini swift-sqlite-dc "<message>"`. It runs the same gate (arm64), and builds
-for iOS: `xcodebuild -scheme SQLite -destination 'generic/platform=iOS' build`.
+The mini's checkout is /Volumes/projects/swift-sqlite: `ask-mini swift-sqlite "<message>"` reaches its session. It runs
+the same gate (arm64), and builds for iOS: `xcodebuild -scheme SQLite -destination 'generic/platform=iOS' build`.
