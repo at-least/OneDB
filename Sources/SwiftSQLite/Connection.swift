@@ -417,11 +417,18 @@ final class Connection: @unchecked Sendable {
     for (i, bind) in binds.enumerated() {
       let n = Int32(i + 1)
       let rc: Int32
-      switch try bind?.sqliteValue ?? .null {
+      let value: SQLiteValue
+      do throws(SQLiteError) {
+        value = try bind?.sqliteValue ?? .null
+      } catch .dateOutOfRange(let date, _, _) {
+        // the Date knows neither its statement nor its place in it
+        throw .dateOutOfRange(date, sql: sql, value: i + 1)
+      }
+      switch value {
       case .integer(let value): rc = sqlite3_bind_int64(statement, n, value)
       case .real(let value):
         // SQLite would store NULL in a NaN's place
-        guard !value.isNaN else { throw .notANumber }
+        guard !value.isNaN else { throw .notANumber(sql: sql, value: i + 1) }
         rc = sqlite3_bind_double(statement, n, value)
       case .text(let value):
         var text = value

@@ -114,7 +114,7 @@ extension Date: SQLiteConvertible {
   /// five digits, and a stored time is refused rather than written in another shape.
   var sqliteValue: SQLiteValue {
     get throws(SQLiteError) {
-      guard let text = StoredTime.text(self) else { throw .dateOutOfRange(self) }
+      guard let text = StoredTime.text(self) else { throw .dateOutOfRange(self, sql: "", value: 0) }
       return .text(text)
     }
   }

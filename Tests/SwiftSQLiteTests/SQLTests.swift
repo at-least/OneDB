@@ -229,10 +229,13 @@ import Testing
   @Test func aNaNIsRefusedNotStoredAsNULL() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      await #expect(throws: SQLiteError.notANumber) {
+      // the error says which statement of the body, and which of its values
+      let second: SQL = "INSERT INTO \"reals\" (\"r\") VALUES (\(1.5)), (\(Double.nan))"
+      await #expect(throws: SQLiteError.notANumber(sql: second.text, value: 2)) {
         try await db.write { tx in
           try tx.execute("CREATE TABLE \"reals\" (\"r\" REAL) STRICT")
-          try tx.execute("INSERT INTO \"reals\" (\"r\") VALUES (\(Double.nan))")
+          try tx.execute("INSERT INTO \"reals\" (\"r\") VALUES (\(0.5))")
+          try tx.execute(second)
         }
       }
       // whichever way a Double comes
@@ -242,7 +245,7 @@ import Testing
         "INSERT INTO \"t\" (\"x\") VALUES (\(asValue))",
         "INSERT INTO \"t\" (\"x\") VALUES (\(optional))",
       ] {
-        await #expect(throws: SQLiteError.notANumber) {
+        await #expect(throws: SQLiteError.notANumber(sql: sql.text, value: 1)) {
           try await db.write { tx in try tx.execute(sql) }
         }
       }
@@ -288,8 +291,9 @@ import Testing
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let late = Date(timeIntervalSinceReferenceDate: 252_423_993_600)
-      await #expect(throws: SQLiteError.dateOutOfRange(late)) {
-        try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(late))") }
+      let sql: SQL = "INSERT INTO \"t\" (\"x\") VALUES (\(1) + \(late))"
+      await #expect(throws: SQLiteError.dateOutOfRange(late, sql: sql.text, value: 2)) {
+        try await db.write { tx in try tx.execute(sql) }
       }
     }
   }

@@ -9,7 +9,8 @@ public struct SQLiteFailure: Hashable, Sendable {
   public let extendedCode: Int32
   /// sqlite3_errmsg's words.
   public let message: String
-  /// The statement that failed, as the caller wrote it; empty for a failure outside a statement (opening the file).
+  /// The statement that failed: the caller's as written, or the package's own step around a body (`BEGIN IMMEDIATE`,
+  /// `COMMIT`, `VACUUM`, a PRAGMA of its own); empty for a failure outside a statement (opening the file).
   public let sql: String
 }
 
@@ -42,7 +43,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// The text holds a NUL character: SQLite would read the statement only up to it.
   case nulInSQL(sql: String)
   /// A Double that is NaN was interpolated: SQLite would store NULL.
-  case notANumber
+  case notANumber(sql: String, value: Int)
   /// A parameter was written by hand (`?`, `?1`, `:name`): each value is written where it goes as `\(value)`.
   case handParameter(sql: String)
   /// The interpolated value numbered `value` (from 1) is no parameter where it stands: inside a quoted string or a
@@ -63,7 +64,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// The stored value does not fit the type read: NULL into a non-Optional, TEXT into an Int64, a REAL into an Int.
   case mismatch(column: String, sql: String, wanted: String, found: SQLiteValue)
   /// A Date outside the years a stored time is written for.
-  case dateOutOfRange(Date)
+  case dateOutOfRange(Date, sql: String, value: Int)
   /// The transaction value was used after its body returned.
   case transactionEnded
   /// SQLite rolled the transaction back by itself after an error the body caught (a full disk, an I/O error): its
@@ -106,8 +107,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "a body may not change its connection: \(quoted(sql)); the package sets the journal mode, foreign keys, query_only and the busy timeout, and a body sets only PRAGMA user_version and PRAGMA defer_foreign_keys; ATTACH and temporary tables, views, indexes and triggers are not offered: keep the data in the file's own tables"
     case .nulInSQL(let sql):
       "the SQL holds a NUL character, where SQLite would stop reading: \(quoted(sql)); bind such a value by interpolating it"
-    case .notANumber:
-      "a Double that is NaN was interpolated, which SQLite stores as NULL: bind nil, or a number"
+    case .notANumber(let sql, let value):
+      "the interpolated value :value\(value) of \(quoted(sql)) is a Double that is NaN, which SQLite stores as NULL: bind nil, or a number"
     case .handParameter(let sql):
       "\(quoted(sql)) has a parameter written by hand: write each value where it goes as \\(value), never ?, ?1 or :name"
     case .valueNotAParameter(let sql, let value):
@@ -129,8 +130,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       found == .null
         ? "column \(quoted(column)) of \(quoted(sql)) is NULL: read it as \(wanted)?"
         : "column \(quoted(column)) of \(quoted(sql)) holds \(found.shown), which does not read as \(wanted)\(wanted.hasPrefix("Date") ? " (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC)" : ""): read it as the type it holds, or convert it in the SQL"
-    case .dateOutOfRange(let date):
-      "the Date \(date.timeIntervalSinceReferenceDate) s since 2001 is outside years 1601 to 9999, the stored form's range"
+    case .dateOutOfRange(let date, let sql, let value):
+      "the interpolated value :value\(value) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range"
     case .transactionEnded:
       "this transaction value was used after its body returned: use it only inside the body it was given to"
     case .rolledBack(let sql):

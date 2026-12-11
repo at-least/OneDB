@@ -3,7 +3,8 @@
 # for case (scripts/names-check.sh), the build of every target with every warning an error (Package.swift's settings),
 # the tests (a run that ran none fails), and the test of scripts/upstream-check.sh: for SQLite 3.43.0 it lists
 # CVE-2023-7104 (needs the network). Each step one line with its seconds, under a wall-clock bound; a failing step
-# prints its output and the gate stops there.
+# prints its output and the gate stops there. The last line says what passed: the tree gated (the one a commit of the
+# working files as they stand will have) and the machine, and the tests' own line says how many ran.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 PATH=$HOME/.local/share/swiftly/bin:$PATH
@@ -34,7 +35,10 @@ run names 1m scripts/names-check.sh .
 run build 15m swift build --build-tests
 run test 5m bash -c 'out=$(swift test --skip-build 2>&1); status=$?; echo "$out"
   [ "$status" -eq 0 ] && grep -Eq "Test run with [1-9][0-9]* tests? .*passed" <<<"$out"'
+grep -Eo "Test run with [0-9]+ tests? in [0-9]+ suites? passed" "$logs/test.log" | tail -1
 # scripts/upstream-check.sh on SQLite 3.43.0 says it is affected by CVE-2023-7104, and exits 1
 run upstream 5m bash -c 'out=$(scripts/upstream-check.sh 3.43.0); status=$?; echo "$out"
   [ "$status" -eq 1 ] && grep -q "affecting this commit: .*CVE-2023-7104" <<<"$out"'
-echo "gate: ok in $((SECONDS - began))s"
+cp "$(git rev-parse --git-dir)/index" "$logs/index"
+tree=$(GIT_INDEX_FILE=$logs/index git add -A && GIT_INDEX_FILE=$logs/index git write-tree)
+echo "gate: ok in $((SECONDS - began))s, tree $tree on $(hostname -s)"
