@@ -10,21 +10,28 @@ struct Compiled {
   let diagnostics: String
 }
 
-/// The folder holding the built SwiftSQLite.swiftmodule, at or above the test runner's.
+/// The folder SwiftPM built into, holding SwiftSQLite.swiftmodule and SQLiteCrashChild: at or above the test runner, or at
+/// or above the test bundle (on macOS the runner is the xctest host, which lives in the toolchain).
 func productsFolder() throws -> URL {
-  var folder = try #require(Bundle.main.executableURL).deletingLastPathComponent()
-  for _ in 0..<5 {
-    if FileManager.default.fileExists(
-      atPath: folder.appending(path: "SwiftSQLite.swiftmodule").path)
-    {
-      return folder
+  let fileManager = FileManager.default
+  let starts = [Bundle.main.executableURL, Bundle(for: Anchor.self).bundleURL].compactMap { $0 }
+  for start in starts {
+    var folder = start
+    for _ in 0..<3 {
+      if fileManager.fileExists(atPath: folder.appending(path: "SwiftSQLite.swiftmodule").path) {
+        return folder
+      }
+      folder.deleteLastPathComponent()
     }
-    folder = folder.deletingLastPathComponent()
   }
   throw CocoaError(
     .fileNoSuchFile,
-    userInfo: [NSFilePathErrorKey: "SwiftSQLite.swiftmodule beside the test runner"])
+    userInfo: [
+      NSFilePathErrorKey: "SwiftSQLite.swiftmodule at or above the test runner or the test bundle"
+    ])
 }
+
+private final class Anchor {}
 
 /// Compiles `body` (the statements of an async function given `db: SQLiteDatabase`) to SIL against the built module.
 func compile(_ body: String, in folder: URL) throws -> Compiled {
