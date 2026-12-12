@@ -105,7 +105,7 @@ public final class SQLiteDatabase: Sendable {
     try await writer.perform { connection in
       try connection.control("VACUUM", during: .vacuum)
       // the rebuilt pages are in the log until a checkpoint
-      return try connection.checkpointCopiesWholeLog(during: .vacuum)
+      return try connection.checkpoint(during: .vacuum)
     }
   }
 
@@ -117,7 +117,7 @@ public final class SQLiteDatabase: Sendable {
     let tx = SQLiteWriteTx(connection, notes: notes)
     do {
       let value = try run(body, with: tx)
-      guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: nil) }
+      guard connection.isInTransaction else { throw SQLiteError.rolledBack(sql: nil) }
       if let sql = notes.madeTemporary { throw SQLiteError.connectionSetting(sql: sql) }
       if checkingForeignKeys {
         let violations = try connection.foreignKeyViolations()
@@ -132,8 +132,8 @@ public final class SQLiteDatabase: Sendable {
     }
   }
 
-  /// `tx` is ended before its transaction is, so a value that escaped its body never meets a later call's
-  /// transaction.
+  /// Runs `body` with `tx`, then ends `tx`: it is ended before its transaction is, so a value that escaped its body
+  /// never meets a later call's transaction.
   private static func run<Tx: SQLiteReadTx, T>(_ body: (Tx) throws -> T, with tx: Tx) throws -> T {
     defer { tx.end() }
     return try body(tx)
@@ -194,7 +194,7 @@ final class WriteNotes {
 /// Sendable, so it cannot be captured by a Task, and it refuses every use once its body has returned.
 public class SQLiteReadTx {
   private var connection: Connection?
-  /// Nil in a read: every call that returns rows passes `readOnly` by it.
+  /// What a write notes for its commit. Nil in a read: every call that returns rows passes `readOnly` by it.
   fileprivate let notes: WriteNotes?
 
   fileprivate init(_ connection: Connection, notes: WriteNotes?) {
@@ -206,7 +206,7 @@ public class SQLiteReadTx {
 
   fileprivate func connection(for sql: String) throws(SQLiteError) -> Connection {
     guard let connection else { throw .transactionEnded }
-    guard connection.inTransaction else { throw .rolledBack(sql: sql) }
+    guard connection.isInTransaction else { throw .rolledBack(sql: sql) }
     return connection
   }
 
@@ -270,22 +270,24 @@ public class SQLiteReadTx {
   )
   public func values<T>(_ sql: SQL) throws(SQLiteError) -> T { fatalError("unavailable") }
 
-  fileprivate func oneColumn(_ sql: SQL, atMostOne: Bool) throws(SQLiteError) -> [SQLiteRow] {
+  fileprivate func rowsOfOneColumn(_ sql: SQL, atMostOne: Bool) throws(SQLiteError) -> [SQLiteRow] {
     try connection(for: sql.text).rows(
       sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: notes == nil,
       atMostOne: atMostOne, oneColumn: true)
   }
 
   private func one<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> T? {
-    try oneColumn(sql, atMostOne: true).first?.onlyOptional()
+    try rowsOfOneColumn(sql, atMostOne: true).first?.onlyOptional()
   }
 
   private func column<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> [T] {
-    try oneColumn(sql, atMostOne: false).map { row throws(SQLiteError) in try row.only() }
+    try rowsOfOneColumn(sql, atMostOne: false).map { row throws(SQLiteError) in try row.only() }
   }
 
   private func optionalColumn<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> [T?] {
-    try oneColumn(sql, atMostOne: false).map { row throws(SQLiteError) in try row.onlyOptional() }
+    try rowsOfOneColumn(sql, atMostOne: false).map { row throws(SQLiteError) in
+      try row.onlyOptional()
+    }
   }
 
   /// Checks one statement as a call would before SQLite runs it, and runs nothing: its tables and columns are
@@ -363,7 +365,7 @@ public final class SQLiteWriteTx: SQLiteReadTx {
     let returning: SQL = "\(sql: sql)\(sql: SQL(trusted: SQL.returningRowid))"
     let inserted: [SQLiteRow]
     do throws(SQLiteError) {
-      inserted = try oneColumn(returning, atMostOne: true)
+      inserted = try rowsOfOneColumn(returning, atMostOne: true)
     } catch .failed(let failure) where failure.message.hasPrefix("near \"RETURNING\"") {
       throw .notAnInsert(sql: sql.text)
     }

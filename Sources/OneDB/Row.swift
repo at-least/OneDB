@@ -1,6 +1,7 @@
 import Foundation
 
-/// A class, so that each row holds one reference to its statement's column names and not a copy of them.
+/// The column names of one statement's rows, and where each stands. A class, so that each row holds one reference to
+/// its statement's column names and not a copy of them.
 final class Columns: Sendable {
   fileprivate let sql: String
   let names: [String]
@@ -76,7 +77,7 @@ public struct SQLiteRow: Sendable {
     try optional(at: try columns.position(of: name), named: name)
   }
 
-  /// Of a row with one column.
+  /// The value of a row with one column.
   func only<T: SQLiteConvertible>() throws(SQLiteError) -> T {
     try value(at: 0, named: columns.names[0])
   }

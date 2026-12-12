@@ -4,15 +4,12 @@ import Foundation
 public enum SQLiteStep: Hashable, Sendable {
   /// The caller's own statement: `SQLiteFailure.sql` holds it.
   case statement
-  /// Starting a write's transaction.
   case beginWrite
-  /// Starting a read's transaction.
   case beginRead
   /// Committing a write, or ending a read.
   case commit
   /// The check of every foreign key before the commit of `writeWithoutForeignKeys`.
   case foreignKeyCheck
-  /// `vacuum()`.
   case vacuum
   /// Opening the file: SQLite's own answer.
   case open
@@ -45,7 +42,6 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// `statement`; empty for every other step, whose statements are
   /// the package's own.
   public let sql: String
-  /// What was running.
   public let step: SQLiteStep
 }
 
@@ -233,6 +229,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
 
 extension SQLiteError {
   /// What `localizedDescription` gives: the same words.
+  ///
+  /// - Complexity: O(n) in the columns or the violations the error holds.
   public var errorDescription: String? { description }
 }
 

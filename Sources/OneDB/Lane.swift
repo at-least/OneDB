@@ -40,14 +40,14 @@ final class Lane: Sendable {
 
   /// Ends the threads once the queued calls have run; each closes its connection as it ends.
   func close() {
-    let first = queue.withLock { state in
+    let isFirstClose = queue.withLock { state in
       defer {
         state.takesCalls = false
         state.isClosed = true
       }
       return !state.isClosed
     }
-    if first { for _ in 0..<threadCount { ready.signal() } }
+    if isFirstClose { for _ in 0..<threadCount { ready.signal() } }
   }
 
   /// `close`, returning once every connection is closed.
@@ -95,7 +95,7 @@ final class Lane: Sendable {
     return taken
   }
 
-  /// The lane is closed only once no job is queued.
+  /// What a thread finds when it wakes. The lane is closed only once no job is queued.
   private enum Next {
     case job(@Sendable (Connection) -> Void)
     case nothing
@@ -127,7 +127,8 @@ final class Lane: Sendable {
   }
 }
 
-/// Every move between states is under the lock, and the work is dropped before the caller resumes.
+/// One call's work and its caller's continuation. Every move between states is under the lock, and the work is
+/// dropped before the caller resumes.
 private final class Job<T: Sendable>: @unchecked Sendable {
   typealias Work = (Connection) throws -> T
 

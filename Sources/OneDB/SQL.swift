@@ -36,7 +36,7 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   /// The number of the first value that is the whole first term of an ORDER BY, GROUP BY or PARTITION BY: bound, it
   /// is a constant, which orders nothing, and no column's name or number. A value that begins an expression there
   /// (`ORDER BY \(pinned) = "id" DESC`) is none; a later term is not looked at.
-  static func orderingValue(in pieces: [String]) -> Int? {
+  static func orderingValueNumber(in pieces: [String]) -> Int? {
     pieces.indices.dropLast().first { i in
       let before = pieces[i].split(whereSeparator: \.isWhitespace).suffix(2).map { $0.uppercased() }
       guard before.count == 2, before[1] == "BY",
@@ -57,7 +57,8 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     case handParameter
   }
 
-  /// SQLite numbers named parameters in the order they first stand: `names` equal to the values' names in their
+  /// What is wrong with a statement's parameter `names`, or nil. SQLite numbers named parameters in the order they
+  /// first stand: `names` equal to the values' names in their
   /// order holds no parameter written by hand.
   static func parameterFault(names: [String?], valueCount: Int) -> ParameterFault? {
     let wanted = (0..<valueCount).map { parameter($0 + 1) }

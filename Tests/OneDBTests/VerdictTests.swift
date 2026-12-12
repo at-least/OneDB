@@ -5,7 +5,8 @@ import Testing
 
 @Suite struct VerdictTests {
   private func verdict(_ action: Int32, mode: ParseMode = .body) -> Verdict {
-    Authorizer.verdict(action: action, first: nil, second: nil, schema: nil, mode: mode)
+    Authorizer.verdict(
+      action: action, pragmaName: nil, pragmaArgument: nil, schema: nil, mode: mode)
   }
 
   @Test(arguments: [

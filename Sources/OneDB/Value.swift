@@ -19,7 +19,8 @@ public enum SQLiteValue: Hashable, Sendable {
   }
 }
 
-/// Internal, so the set is closed: `SQL`'s interpolations and `SQLiteRow`'s subscripts name each type.
+/// A type bound to a parameter and read from a column. Internal, so the set is closed: `SQL`'s interpolations and
+/// `SQLiteRow`'s subscripts name each type.
 protocol SQLiteConvertible: Sendable {
   var sqliteValue: SQLiteValue { get throws(SQLiteError) }
   init?(sqliteValue: SQLiteValue)
@@ -44,8 +45,10 @@ extension Int64: SQLiteConvertible {
 extension Int: SQLiteConvertible {
   var sqliteValue: SQLiteValue { .integer(Int64(self)) }
   init?(sqliteValue: SQLiteValue) {
-    guard case .integer(let value) = sqliteValue, let int = Int(exactly: value) else { return nil }
-    self = int
+    guard case .integer(let value) = sqliteValue, let exact = Int(exactly: value) else {
+      return nil
+    }
+    self = exact
   }
   static var sqliteTypeName: String { "Int" }
 }
@@ -57,8 +60,8 @@ extension Double: SQLiteConvertible {
     switch sqliteValue {
     case .real(let value): self = value
     case .integer(let value):
-      guard let double = Double(exactly: value) else { return nil }
-      self = double
+      guard let exact = Double(exactly: value) else { return nil }
+      self = exact
     default: return nil
     }
   }
@@ -159,14 +162,14 @@ enum StoredTime {
     guard let year = number(at: 0..<4), let month = number(at: 5..<7), let day = number(at: 8..<10),
       let hour = number(at: 11..<13),
       let minute = number(at: 14..<16), let second = number(at: 17..<19),
-      let milli = number(at: 20..<23),
+      let millisecond = number(at: 20..<23),
       year >= 1601, (1...12).contains(month), day >= 1, day <= daysIn(month, of: year), hour < 24,
       minute < 60,
       second < 60
     else { return nil }
     let ms =
       (daysFromCivil(year: year, month: month, day: day) * 86_400 + hour * 3600 + minute * 60
-        + second) * 1000 + milli
+        + second) * 1000 + millisecond
     return Date(timeIntervalSinceReferenceDate: Double(ms - secondsFrom1970To2001 * 1000) / 1000)
   }
 
@@ -188,26 +191,27 @@ enum StoredTime {
     }
   }
 
-  /// H. Hinnant's days_from_civil.
-  private static func daysFromCivil(year y0: Int64, month m: Int64, day d: Int64) -> Int64 {
-    let y = m <= 2 ? y0 - 1 : y0
-    let era = (y >= 0 ? y : y - 399) / 400
-    let yoe = y - era * 400
-    let doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
-    return era * 146_097 + doe - 719_468
+  /// H. Hinnant's days_from_civil, its `yoe`, `doy` and `doe` written out; a year there begins in March.
+  private static func daysFromCivil(year: Int64, month: Int64, day: Int64) -> Int64 {
+    let yearFromMarch = month <= 2 ? year - 1 : year
+    let era = (yearFromMarch >= 0 ? yearFromMarch : yearFromMarch - 399) / 400
+    let yearOfEra = yearFromMarch - era * 400
+    let dayOfYear = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + day - 1
+    let dayOfEra = yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear
+    return era * 146_097 + dayOfEra - 719_468
   }
 
-  /// H. Hinnant's civil_from_days.
-  private static func civilFromDays(_ z0: Int64) -> (Int64, Int64, Int64) {
-    let z = z0 + 719_468
-    let era = (z >= 0 ? z : z - 146_096) / 146_097
-    let doe = z - era * 146_097
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
-    let mp = (5 * doy + 2) / 153
-    let d = doy - (153 * mp + 2) / 5 + 1
-    let m = mp < 10 ? mp + 3 : mp - 9
-    return (yoe + era * 400 + (m <= 2 ? 1 : 0), m, d)
+  /// H. Hinnant's civil_from_days, its `doe`, `yoe`, `doy` and `mp` written out; a year there begins in March.
+  private static func civilFromDays(_ days: Int64) -> (Int64, Int64, Int64) {
+    let daysFromEraZero = days + 719_468
+    let era = (daysFromEraZero >= 0 ? daysFromEraZero : daysFromEraZero - 146_096) / 146_097
+    let dayOfEra = daysFromEraZero - era * 146_097
+    let yearOfEra =
+      (dayOfEra - dayOfEra / 1460 + dayOfEra / 36_524 - dayOfEra / 146_096) / 365
+    let dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100)
+    let monthFromMarch = (5 * dayOfYear + 2) / 153
+    let day = dayOfYear - (153 * monthFromMarch + 2) / 5 + 1
+    let month = monthFromMarch < 10 ? monthFromMarch + 3 : monthFromMarch - 9
+    return (yearOfEra + era * 400 + (month <= 2 ? 1 : 0), month, day)
   }
 }
