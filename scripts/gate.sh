@@ -19,8 +19,9 @@ run() {
   timeout --kill-after=10 "$bound" "$@" >"$logs/$step.log" 2>&1 || status=$?
   if [ "$status" -ne 0 ]; then
     cat "$logs/$step.log"
-    [ "$status" -eq 124 ] && echo "gate: $step ran past its bound of $bound"
-    echo "gate: failed at $step"
+    # 124: ended at its bound; 137: killed ten seconds after it, having ignored that
+    case $status in 124 | 137) echo "gate: $step ran past its bound of $bound" ;; esac
+    echo "gate: failed at $step (status $status)"
     exit 1
   fi
   echo "$step: ok in $((SECONDS - start))s"
@@ -34,16 +35,23 @@ run boundary 1m bash -c '! grep -rnE "@testable|import CSQLite" Tests/OneDBAccep
 run manifest 1m bash -c '! grep -n "unsafeFlags" Package.swift |
   grep -vF ".unsafeFlags([\"-O2\"], .when(configuration: .debug))" ||
   { echo "gate: the one unsafeFlags in Package.swift is -O2 for debug, which SwiftPM and Xcode were seen to build in a package taken by version; no other was: state the setting another way"; exit 1; }'
+run vendored 1m scripts/vendored-check.sh
 run waits 1m bash -c '! grep -rnE --include="*.swift" "sleep|\.wait\(\)" Tests ||
   { echo "gate: a test forces its order and bounds its wait: use TestSupport (Latch, until, offPool, waited), which throws when patience runs out"; exit 1; }'
 run build 15m swift build --build-tests
-run test 5m bash -c 'out=$(swift test --skip-build 2>&1); status=$?; echo "$out"
-  [ "$status" -eq 0 ] && grep -Eq "Test run with [1-9][0-9]* tests? .*passed" <<<"$out" &&
-    ! grep -Eq "Test run with 0 tests" <<<"$out"'
+# not captured in a variable: a run ended at its bound leaves what it printed, the test that hung included
+run test 5m swift test --skip-build
+if ! grep -Eq "Test run with [1-9][0-9]* tests? .*passed" "$logs/test.log" ||
+  grep -Eq "Test run with 0 tests" "$logs/test.log"; then
+  cat "$logs/test.log"
+  echo "gate: failed at test: a test target ran no test"
+  exit 1
+fi
 grep -Eo "Test run with [0-9]+ tests? in [0-9]+ suites? passed" "$logs/test.log"
 # the check's own test: a release OSV knows affected
-run upstream 5m bash -c 'out=$(scripts/upstream-check.sh 3.43.0); status=$?; echo "$out"
-  [ "$status" -eq 1 ] && grep -q "affecting this commit: .*CVE-2023-7104" <<<"$out"'
+run upstream 5m bash -c 'scripts/upstream-check.sh 3.43.0 | tee "$0"; status=${PIPESTATUS[0]}
+  echo "upstream-check exit $status (wanted 1, with CVE-2023-7104 among what OSV knows)"
+  [ "$status" -eq 1 ] && grep -q "affecting this commit: .*CVE-2023-7104" "$0"' "$logs/upstream.out"
 cp "$(git rev-parse --git-dir)/index" "$logs/index"
 tree=$(GIT_INDEX_FILE=$logs/index git add -A && GIT_INDEX_FILE=$logs/index git write-tree)
 echo "gate: ok in $((SECONDS - began))s, tree $tree on $(hostname -s)"

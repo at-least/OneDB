@@ -4,6 +4,8 @@ Sources/CSQLite/sqlite3.c and Sources/CSQLite/include/sqlite3.h are the amalgama
   https://sqlite.org/2026/sqlite-amalgamation-3550000.zip (3076745 bytes)
   SHA3-256 d1ae05ff834bde94ce8d795034d3727ea12fae09711b96703539ba580b824214 (as sqlite.org's download page prints it)
   SHA-256  c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782
+  sqlite3.c SHA-256 d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a
+  sqlite3.h SHA-256 40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6
   taken 2026-12-12 by scripts/update-sqlite.sh
 
 SQLite is in the public domain (https://sqlite.org/copyright.html): its authors disclaimed copyright, so anyone may

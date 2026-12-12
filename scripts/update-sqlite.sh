@@ -12,14 +12,18 @@ trap 'rm -rf "$work"' EXIT
 curl -sS -m 60 -o "$work/download.html" https://sqlite.org/download.html
 # PRODUCT,<version>,<year>/sqlite-amalgamation-<n>.zip,<size>,<sha3-256>
 line=$(grep -E '^PRODUCT,[0-9.]+,[0-9]{4}/sqlite-amalgamation-[0-9]+\.zip,' "$work/download.html" || true)
-[ -n "$line" ] && [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ] || { echo "the download page lists no one amalgamation" >&2; exit 1; }
+[ -n "$line" ] && [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ] || {
+  printf 'the download page lists %s amalgamations, where one is wanted:\n%s\n' "$(printf '%s' "$line" | grep -c .)" "$line" >&2
+  exit 1
+}
 IFS=, read -r _ version path size sha3 <<<"$line"
 url=https://sqlite.org/$path
 mkdir "$work/zip"
 curl -sS -m 300 -o "$work/zip/amalgamation.zip" "$url"
 got3=$(openssl dgst -sha3-256 -r "$work/zip/amalgamation.zip" | cut -d ' ' -f 1)
 [ "$got3" = "$sha3" ] || { echo "$url: SHA3-256 $got3, the page says $sha3" >&2; exit 1; }
-[ "$(wc -c <"$work/zip/amalgamation.zip" | tr -d ' ')" = "$size" ] || { echo "$url: not $size bytes" >&2; exit 1; }
+got_size=$(wc -c <"$work/zip/amalgamation.zip" | tr -d ' ')
+[ "$got_size" = "$size" ] || { echo "$url: $got_size bytes, the page says $size" >&2; exit 1; }
 sha256=$(openssl dgst -sha256 -r "$work/zip/amalgamation.zip" | cut -d ' ' -f 1)
 mkdir "$work/unzipped"
 unzip -q "$work/zip/amalgamation.zip" -d "$work/unzipped"
@@ -50,6 +54,8 @@ notice=$root/NOTICE
   echo "  $url ($size bytes)"
   echo "  SHA3-256 $sha3 (as sqlite.org's download page prints it)"
   echo "  SHA-256  $sha256"
+  echo "  sqlite3.c SHA-256 $(openssl dgst -sha256 -r "$c/sqlite3.c" | cut -d ' ' -f 1)"
+  echo "  sqlite3.h SHA-256 $(openssl dgst -sha256 -r "$c/include/sqlite3.h" | cut -d ' ' -f 1)"
   echo "  taken $(date -u +%Y-%m-%d) by scripts/update-sqlite.sh"
   echo
   sed -n '/^SQLite is in the public domain/,$p' "$notice" 2>/dev/null || true

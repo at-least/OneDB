@@ -8,10 +8,12 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 mirror=https://github.com/sqlite/sqlite
 
+subject=${1:+checked}
+subject=${subject:-vendored}
 version=${1:-$(sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' Tests/OneDBTests/Pinned.swift)}
-newest=$(curl -sS -m 60 https://sqlite.org/download.html 2>/dev/null |
+newest=$(curl -sS -m 60 https://sqlite.org/download.html |
   sed -n 's/^PRODUCT,\([0-9.]*\),[0-9]*\/sqlite-amalgamation-[0-9]*\.zip,.*/\1/p' | head -n 1)
-commit=$(timeout 120 git ls-remote --tags --refs "$mirror" "version-$version" 2>/dev/null | cut -f 1)
+commit=$(timeout 120 git ls-remote --tags --refs "$mirror" "version-$version" | cut -f 1)
 known="?"
 if [ -n "$commit" ]; then
   answer=$(curl -sS --fail -m 60 -X POST https://api.osv.dev/v1/query -H 'Content-Type: application/json' \
@@ -21,11 +23,11 @@ if [ -n "$commit" ]; then
 answer = json.load(sys.stdin)
 # OSV answers {} for none known; anything else (an error, a further page not asked for) is not "none"
 assert isinstance(answer, dict) and set(answer) <= {"vulns"}, answer
-print(" ".join(v["id"] for v in answer.get("vulns", [])))' \
-      2>/dev/null) || known="?"
+print(" ".join(v["id"] for v in answer.get("vulns", [])))') ||
+    known="?"
 fi
 
-echo "SQLite: vendored $version (mirror commit ${commit:0:12}); newest release ${newest:-unknown}"
+echo "SQLite: $subject $version (mirror commit ${commit:0:12}); newest release ${newest:-unknown}"
 failed=0
 found=0
 [ -n "$newest" ] || { echo "  could not ask sqlite.org"; failed=1; }
@@ -39,5 +41,6 @@ if [ -n "$known" ] && [ "$known" != "?" ]; then
   echo "  OSV knows, affecting this commit: $known"
   found=1
 fi
+[ "$known" != "" ] || echo "  OSV knows none affecting this commit"
 [ "$failed" -eq 0 ] || exit 2
 exit "$found"
