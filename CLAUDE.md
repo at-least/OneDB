@@ -17,5 +17,5 @@
 
 ## On macOS
 
-The mini's checkout is /Volumes/projects/swift-sqlite: `ask-mini swift-sqlite "<message>"` reaches its session. It runs
+The mini's checkout is /Volumes/projects/swift-onedb: `ask-mini swift-onedb "<message>"` reaches its session. It runs
 the same gate (arm64), and builds for iOS: `xcodebuild -scheme OneDB -destination 'generic/platform=iOS' build`.
