@@ -38,8 +38,7 @@ import Testing
       }
       let some: [Int64] = [3, 1, 99]
       let none: [Int64] = []
-      // more values than SQLite takes parameters (32,766)
-      let many = Array(Int64(2)...40_000)
+      let moreThanSQLitesParameters = Array(Int64(2)...40_000)
       #expect(
         try await xs("SELECT \"x\" FROM \"t\" WHERE \"x\" IN (\(some)) ORDER BY \"x\"") == [1, 3])
       #expect(try await xs("SELECT \"x\" FROM \"t\" WHERE \"x\" IN (\(none))") == [])
@@ -47,7 +46,8 @@ import Testing
         try await xs("SELECT \"x\" FROM \"t\" WHERE \"x\" NOT IN (\(none)) ORDER BY \"x\"")
           == [1, 2, 3, 40_000])
       #expect(
-        try await xs("SELECT \"x\" FROM \"t\" WHERE \"x\" IN (\(many)) ORDER BY \"x\"")
+        try await xs(
+          "SELECT \"x\" FROM \"t\" WHERE \"x\" IN (\(moreThanSQLitesParameters)) ORDER BY \"x\"")
           == [2, 3, 40_000])
       let wanted = ["it's", "say \"hi\"", "back\\slash", "tab\there", "雪", "absent"]
       let found: [String] = try await db.read { tx in
@@ -301,10 +301,11 @@ extension SQLTests {
   @Test func aDateBeforeItsYearsIsRefusedWhenItsStatementRuns() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      // a millisecond before 1601
-      let early = Date(timeIntervalSinceReferenceDate: -12_622_780_800.001)
-      let sql: SQL = "SELECT \(early) AS \"at\""
-      await #expect(throws: SQLiteError.dateOutOfRange(early, sql: sql.text, valueNumber: 1)) {
+      let aMillisecondBefore1601 = Date(timeIntervalSinceReferenceDate: -12_622_780_800.001)
+      let sql: SQL = "SELECT \(aMillisecondBefore1601) AS \"at\""
+      await #expect(
+        throws: SQLiteError.dateOutOfRange(aMillisecondBefore1601, sql: sql.text, valueNumber: 1)
+      ) {
         _ = try await db.read { tx in try tx.rows(sql) }
       }
     }

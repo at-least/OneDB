@@ -26,8 +26,9 @@ private struct ParseReport {
     switch verdict {
     case .allow, .deny(nil): break
     case .allowMakingSchema: makesSchema = true
-    // one refusal per parse: the statements SQLite asks of transaction control ask of nothing else
-    case .deny(let denied?): refusal = denied
+    case .deny(let denied?):
+      assert(refusal == nil || refusal == denied, "two kinds of refusal in one parse")
+      refusal = denied
     }
   }
 }

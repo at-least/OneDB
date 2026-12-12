@@ -47,12 +47,7 @@ extension TransactionTests {
       await order.allCalled()
       let closing = Task { await db.close() }
       // a write, not a read: a read waits for the held readers
-      let refusals = Counter()
-      try await until {
-        refusals.now > 0
-      } after: {
-        do { try await db.write { _ in } } catch SQLiteError.closed { refusals.add() }
-      }
+      try await untilCloseBegan(refusing: { try await db.write { _ in } })
       for latch in held { latch.release() }
       for holder in holders { try await holder.value }
       try await offPool(ended)
@@ -204,17 +199,9 @@ extension TransactionTests {
       let read = Task { try await db.read { _ in try reading.hold() } }
       try await reading.waitEntered()
       let closing = Task { await db.close() }
-      // close has begun once a read is refused
-      let refusals = Counter()
-      try await until {
-        refusals.now > 0
-      } after: {
-        do { _ = try await db.read { tx in try tx.rows("SELECT 1 AS \"x\"") } } catch SQLiteError
-          .closed
-        {
-          refusals.add()
-        }
-      }
+      try await untilCloseBegan(refusing: {
+        _ = try await db.read { tx in try tx.rows("SELECT 1 AS \"x\"") }
+      })
       await #expect(throws: SQLiteError.closed) {
         try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
       }

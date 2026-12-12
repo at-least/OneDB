@@ -86,6 +86,17 @@ public func until(
   }
 }
 
+public func untilCloseBegan(
+  refusing call: () async throws -> Void, file: String = #fileID, line: Int = #line
+) async throws {
+  let refusals = Counter()
+  try await until(
+    { refusals.now > 0 },
+    after: {
+      do { try await call() } catch SQLiteError.closed { refusals.add() }
+    }, file: file, line: line)
+}
+
 public func offPool(
   _ semaphore: DispatchSemaphore, file: String = #fileID, line: Int = #line
 ) async throws {

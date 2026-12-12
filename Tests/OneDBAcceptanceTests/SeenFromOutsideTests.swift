@@ -249,7 +249,7 @@ extension FileTests {
 }
 
 extension FileTests {
-  @Test func aClosedDatabaseHoldsNoFileOpenAndLeavesTheDatabaseFileAlone() async throws {
+  @Test func aClosedDatabaseHoldsNoFileOpenLeavesTheDatabaseFileAloneAndClosesAgain() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
@@ -259,7 +259,6 @@ extension FileTests {
       await db.close()
       #expect(openPaths().filter { $0.contains(folder.lastPathComponent) } == [])
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
-      // a second close returns
       await db.close()
       #expect(
         try await count(try SQLiteDatabase(path: folder.appending(path: "test.db").path)) == 1)
@@ -358,17 +357,9 @@ extension FileTests {
         await db.close()
         events.add("closed")
       }
-      // close has begun once a call is refused
-      let refusals = Counter()
-      try await until {
-        refusals.now > 0
-      } after: {
-        do { _ = try await db.read { tx in try tx.rows("SELECT 1 AS \"x\"") } } catch SQLiteError
-          .closed
-        {
-          refusals.add()
-        }
-      }
+      try await untilCloseBegan(refusing: {
+        _ = try await db.read { tx in try tx.rows("SELECT 1 AS \"x\"") }
+      })
       #expect(events.list == [])
       latch.release()
       try await holder.value

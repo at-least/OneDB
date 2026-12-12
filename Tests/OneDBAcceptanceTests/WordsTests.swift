@@ -35,7 +35,7 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .valueOrdersNothing(sql: "S", valueNumber: 1),
-    "interpolated value 1 (shown as :value1) of `S` stands where ORDER BY or GROUP BY takes a column, and a value there is a constant that orders nothing: write a column's name as \\(identifier:), and a direction or an expression in the SQL itself"
+    "interpolated value 1 (shown as :value1) of `S` stands where ORDER BY, GROUP BY or PARTITION BY takes a column, and a value there is a constant that orders nothing: write a column's name as \\(identifier:), and a direction or an expression in the SQL itself"
   ),
   (
     .wrongCall(sql: "S", returnsRows: true),
