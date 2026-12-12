@@ -36,8 +36,8 @@ run manifest 1m bash -c '! grep -n "unsafeFlags" Package.swift |
   grep -vF ".unsafeFlags([\"-O2\"], .when(configuration: .debug))" ||
   { echo "gate: the one unsafeFlags in Package.swift is -O2 for debug, which SwiftPM and Xcode were seen to build in a package taken by version; no other was: state the setting another way"; exit 1; }'
 run vendored 1m scripts/vendored-check.sh
-run waits 1m bash -c '! grep -rnE --include="*.swift" "sleep|\.wait\(\)" Tests ||
-  { echo "gate: a test forces its order and bounds its wait: use TestSupport (Latch, until, offPool, waited), which throws when patience runs out"; exit 1; }'
+run waits 1m bash -c '! grep -rnE --include="*.swift" "sleep|\.wait\(\)|waitUntilExit" Tests ||
+  { echo "gate: a test forces its order and bounds its wait: use TestSupport (Latch, until, offPool, waitFor), each of which throws when patience runs out; a Process is waited for through its terminationHandler"; exit 1; }'
 run build 15m swift build --build-tests
 # not captured in a variable: a run ended at its bound leaves what it printed, the test that hung included
 run test 5m swift test --skip-build

@@ -29,9 +29,8 @@ public func count(_ db: SQLiteDatabase) async throws -> Int64 {
 /// The longest a test waits for anything; past it the wait throws `NeverHappened`.
 public let patience = DispatchTimeInterval.seconds(20)
 
-/// False when `patience` ran out first.
-public func waited(_ semaphore: DispatchSemaphore) -> Bool {
-  semaphore.wait(timeout: .now() + patience) == .success
+public func waitFor(_ semaphore: DispatchSemaphore) throws {
+  if semaphore.wait(timeout: .now() + patience) != .success { throw NeverHappened() }
 }
 
 public final class Latch: Sendable {
@@ -42,7 +41,7 @@ public final class Latch: Sendable {
 
   public func hold() throws {
     entered.signal()
-    if !waited(released) { throw NeverHappened() }
+    try waitFor(released)
   }
 
   public func waitEntered() async throws { try await offPool(entered) }
@@ -74,10 +73,10 @@ public func until(_ happened: () -> Bool, after step: () async throws -> Void) a
 }
 
 public func offPool(_ semaphore: DispatchSemaphore) async throws {
-  let came = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-    DispatchQueue.global().async { continuation.resume(returning: waited(semaphore)) }
+  try await withCheckedThrowingContinuation {
+    (continuation: CheckedContinuation<Void, any Error>) in
+    DispatchQueue.global().async { continuation.resume(with: Result { try waitFor(semaphore) }) }
   }
-  if !came { throw NeverHappened() }
 }
 
 public final class Events: Sendable {

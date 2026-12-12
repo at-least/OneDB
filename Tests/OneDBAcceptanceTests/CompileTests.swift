@@ -56,8 +56,14 @@ private final class Anchor {}
     ]
     process.standardOutput = try FileHandle(forWritingTo: log)
     process.standardError = try FileHandle(forWritingTo: log)
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
     try process.run()
-    process.waitUntilExit()
+    // longer than `patience`: seventeen compilers start side by side
+    guard exited.wait(timeout: .now() + .seconds(180)) == .success else {
+      process.terminate()
+      throw NeverHappened()
+    }
     return Compiled(
       exit: process.terminationStatus, diagnostics: try String(contentsOf: log, encoding: .utf8))
   }

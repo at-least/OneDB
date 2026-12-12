@@ -37,7 +37,7 @@ import Testing
       let go = DispatchSemaphore(value: 0)
       let task = Task {
         started.signal()
-        _ = waited(go)  // the cancel lands before the write is called
+        try waitFor(go)  // the cancel lands before the write is called
         try await db.write { tx in
           ran.add()
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
@@ -279,18 +279,15 @@ import Testing
         try #require(try FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)
           .int64Value
       }
-      // filled, emptied and closed: the log is copied into the file and gone, as after a long run
-      do {
-        let filled = try await freshDatabase(folder)
-        try await filled.write { tx in
-          try tx.execute(
-            "CREATE TABLE \"big\" (\"id\" INTEGER PRIMARY KEY, \"body\" TEXT NOT NULL) STRICT")
-          let body = String(repeating: "x", count: 4000)
-          for _ in 0..<500 { try tx.execute("INSERT INTO \"big\" (\"body\") VALUES (\(body))") }
-        }
-        try await filled.write { tx in try tx.execute("DELETE FROM \"big\" WHERE \"id\" > 3") }
+      let filled = try await freshDatabase(folder)
+      try await filled.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"big\" (\"id\" INTEGER PRIMARY KEY, \"body\" TEXT NOT NULL) STRICT")
+        let body = String(repeating: "x", count: 4000)
+        for _ in 0..<500 { try tx.execute("INSERT INTO \"big\" (\"body\") VALUES (\(body))") }
       }
-      try await until { !FileManager.default.fileExists(atPath: path + "-wal") }
+      try await filled.write { tx in try tx.execute("DELETE FROM \"big\" WHERE \"id\" > 3") }
+      await filled.close()
       #expect(try size() > 1_000_000)
       let db = try await freshDatabase(folder)
       let refused = await #expect(throws: SQLiteError.self) {

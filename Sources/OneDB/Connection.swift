@@ -180,12 +180,7 @@ final class Connection: @unchecked Sendable {
       close()
       // SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's
       switch error {
-      case .failed(let cause), .busy(let cause):
-        throw .cannotOpen(
-          path: path,
-          SQLiteFailure(
-            code: cause.code, extendedCode: cause.extendedCode, message: cause.message, sql: "",
-            step: .open))
+      case .failed(let cause), .busy(let cause): throw .cannotOpen(path: path, cause)
       default: break
       }
       throw error

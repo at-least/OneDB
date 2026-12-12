@@ -197,13 +197,9 @@ extension FileTests {
   @Test func aFileThisProcessMayNotWriteIsRefusedWhenOpened() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "kept.db").path
-      do {
-        let db = try SQLiteDatabase(path: path)
-        try await db.write { tx in try tx.execute("CREATE TABLE \"a\" (\"b\" INTEGER) STRICT") }
-        // the log goes into the file, and the file is left alone
-        try await db.vacuum()
-      }
-      try await until { !openPaths().contains { $0.hasPrefix(path) } }
+      let made = try SQLiteDatabase(path: path)
+      try await made.write { tx in try tx.execute("CREATE TABLE \"a\" (\"b\" INTEGER) STRICT") }
+      await made.close()
       for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
         try FileManager.default.setAttributes(
           [.posixPermissions: 0o444], ofItemAtPath: folder.appending(path: name).path)
@@ -413,11 +409,13 @@ extension TransactionTests {
       let two = DispatchSemaphore(value: 0)
       async let a = db.read { _ in
         one.signal()
-        return waited(two)
+        try waitFor(two)
+        return true
       }
       async let b = db.read { _ in
         two.signal()
-        return waited(one)
+        try waitFor(one)
+        return true
       }
       #expect(try await [a, b] == [true, true], "whether each read saw the other inside its body")
     }
