@@ -1,22 +1,16 @@
 import Foundation
 
-/// What was running when a failure came.
 public enum SQLiteStep: Hashable, Sendable {
-  /// The caller's own statement: `SQLiteFailure.sql` holds it.
   case statement
   case beginWrite
   case beginRead
-  /// Committing a write, or ending a read.
   case commit
-  /// The check of every foreign key before the commit of `writeWithoutForeignKeys`.
   case foreignKeyCheck
   case vacuum
-  /// Opening the file: SQLite's own answer.
   case open
-  /// Opening the file: the package's own refusal, its words in `SQLiteFailure.message` and the code SQLITE_MISUSE (21).
+  /// The package's own refusal to open: its words in `SQLiteFailure.message`, the code SQLITE_MISUSE (21).
   case openCheck
 
-  /// Where it was, in an error's words; `sql` is the caller's statement.
   fileprivate func place(_ sql: String) -> String {
     switch self {
     case .statement: "for \(quoted(sql))"
@@ -30,97 +24,54 @@ public enum SQLiteStep: Hashable, Sendable {
   }
 }
 
-/// SQLite's own answer to a call: its result code, extended code and message, and what was running.
 public struct SQLiteFailure: Hashable, Sendable {
-  /// The primary result code (SQLITE_BUSY is 5, SQLITE_CONSTRAINT 19).
   public let code: Int32
-  /// The extended result code (SQLITE_CONSTRAINT_FOREIGNKEY is 787).
   public let extendedCode: Int32
-  /// sqlite3_errmsg's words; the package's own for the step `openCheck`.
   public let message: String
-  /// The caller's statement, each interpolated value shown as `:value1`, `:value2`, … in order, for the step
-  /// `statement`; empty for every other step, whose statements are
-  /// the package's own.
+  /// Empty for every step but `statement`: the package's own statements are not the caller's.
   public let sql: String
   public let step: SQLiteStep
 }
 
-/// A row that refers to a row that is not there.
 public struct SQLiteForeignKeyViolation: Hashable, Sendable {
-  /// The table holding the row that refers.
   public let table: String
-  /// That row's rowid; nil in a WITHOUT ROWID table.
+  /// Nil in a WITHOUT ROWID table.
   public let rowID: Int64?
-  /// The table it refers to.
   public let parent: String
 
-  /// The most rows `SQLiteError.foreignKeyViolations` lists.
   static let listLimit = 100
 }
 
-/// Everything this package throws. A body's own errors pass through `read` and `write` as they are.
+/// A body's own errors pass through `read` and `write` as they are.
 public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, LocalizedError {
-  /// SQLITE_BUSY: another connection held the lock for the whole wait of ten seconds.
   case busy(SQLiteFailure)
-  /// SQLITE_CONSTRAINT and its extended codes: a NOT NULL, CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY or trigger refusal.
   case constraint(SQLiteFailure)
-  /// Any other code SQLite returned.
   case failed(SQLiteFailure)
-  /// One call was given no statement: an empty string, blanks or a comment alone.
   case noStatement(sql: String)
-  /// One call was given more than one statement: SQLite would run the first and drop the rest.
   case severalStatements(sql: String)
-  /// A body's statement would begin, commit, roll back or make a savepoint: `write` owns the transaction.
   case transactionControl(sql: String)
-  /// A body's statement would change its connection (a PRAGMA that sets, ATTACH, DETACH, a temporary table, view,
-  /// index or trigger): the package configures it.
   case connectionSetting(sql: String)
-  /// The text holds a NUL character: SQLite would read the statement only up to it.
   case nulInSQL(sql: String)
-  /// A Double that is NaN was interpolated: SQLite would store NULL.
   case notANumber(sql: String, valueNumber: Int)
-  /// A parameter was written by hand (`?`, `?1`, `:name`): each value is written where it goes as `\(value)`.
   case handParameter(sql: String)
-  /// The interpolated value numbered `valueNumber` (from 1) is no parameter where it stands: inside a quoted string or a
-  /// comment it is text.
   case valueNotAParameter(sql: String, valueNumber: Int)
-  /// The interpolated value numbered `valueNumber` (from 1) stands where ORDER BY or GROUP BY begins its list: bound,
-  /// it is a constant, which orders nothing.
   case valueOrdersNothing(sql: String, valueNumber: Int)
-  /// `execute` was given a statement that returns rows, or `rows` or `row` one that returns none.
   case wrongCall(sql: String, returnsRows: Bool)
   case writeInRead(sql: String)
-  /// `row`, `value` or `insert` found a second row.
   case severalRows(sql: String)
-  /// `value` or `values` was given a statement whose rows have more than one column.
   case notOneColumn(sql: String, columns: [String])
-  /// `insert`'s statement inserted no row.
   case nothingInserted(sql: String)
-  /// `insert` was given a statement that does not begin with INSERT or REPLACE, or that has a RETURNING of its own.
   case notAnInsert(sql: String)
-  /// A TEXT value of the result is not UTF-8: no String holds its bytes as they are.
   case notUTF8(column: String, sql: String)
   case noSuchColumn(column: String, sql: String, columns: [String])
-  /// More than one column of the result has the name read.
   case ambiguousColumn(column: String, sql: String)
-  /// The stored value does not fit the type read: NULL into a non-Optional, TEXT into an Int64, a REAL into an Int.
   case mismatch(column: String, sql: String, wanted: String, found: SQLiteValue)
-  /// A Date outside the years a stored time is written for.
   case dateOutOfRange(Date, sql: String, valueNumber: Int)
-  /// The transaction value was used after its body returned.
   case transactionEnded
-  /// A call was made after `close()`.
   case closed
-  /// SQLite rolled the transaction back by itself after an error the body caught (a full disk, an I/O error): its
-  /// earlier statements are undone, and nothing more runs in it. `sql` is the statement that was not run; nil when the
-  /// body returned and there was nothing left to commit.
+  /// `sql` is nil when the body returned and there was nothing left to commit.
   case rolledBack(sql: String?)
-  /// `writeWithoutForeignKeys`'s body left rows referring to rows that are not there; nothing was committed. The
-  /// first hundred are listed.
   case foreignKeyViolations([SQLiteForeignKeyViolation])
-  /// The file could not be opened: SQLite's own answer (no folder, no permission, no database, a lock held for the whole
-  /// wait), or the package's, with the step `openCheck` and its words in `message` (a path that names no
-  /// file, a file this process may not write, a file that will not go into WAL).
   case cannotOpen(path: String, SQLiteFailure)
 
   /// - Complexity: O(n) in the columns or the violations the error holds.
@@ -228,8 +179,6 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
 }
 
 extension SQLiteError {
-  /// What `localizedDescription` gives: the same words.
-  ///
   /// - Complexity: O(n) in the columns or the violations the error holds.
   public var errorDescription: String? { description }
 }

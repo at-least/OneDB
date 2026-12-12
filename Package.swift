@@ -15,7 +15,7 @@ let package = Package(
         .define("SQLITE_THREADSAFE", to: "2"),
         // a double-quoted string is an identifier, never a string literal: a misspelt column is an error
         .define("SQLITE_DQS", to: "0"),
-        // every connection opens enforcing foreign keys; each commit is synced by SQLite's own default, FULL
+        // no SQLITE_DEFAULT_SYNCHRONOUS: SQLite's own default, FULL, syncs each commit
         .define("SQLITE_DEFAULT_FOREIGN_KEYS", to: "1"),
         // SQLITE_USE_URI stays undefined, which leaves URI filenames off: defined 0, compile_options says "USE_URI"
         .define("SQLITE_OMIT_DEPRECATED"),
@@ -23,15 +23,13 @@ let package = Package(
         .define("SQLITE_OMIT_SHARED_CACHE"),
         // no allocation statistics: SQLite's own recommendation, a lock fewer per malloc
         .define("SQLITE_DEFAULT_MEMSTATUS", to: "0"),
-        // a deleted row's bytes are overwritten with zeros: without it they stay in the file's pages, where a
-        // program reading the file finds a text its owner removed (a body cannot set the PRAGMA)
+        // without it a deleted row's bytes stay in the file's pages, where a program reading the file finds them
         .define("SQLITE_SECURE_DELETE"),
         // POSIX advisory locks on every platform (Apple's default would pick a style by file system)
         .define("SQLITE_ENABLE_LOCKING_STYLE", to: "0"),
         .define("NDEBUG", .when(configuration: .release)),
-        // SwiftPM compiles C at -O0 in a debug build, which an app's debug build and its tests would pay on every
-        // statement. No define or pragma makes clang optimize one file, so it is the flag; SwiftPM and Xcode build
-        // a dependency pinned by tag that carries it
+        // SwiftPM compiles C at -O0 in a debug build, paid on every statement of an app's tests; no define or pragma
+        // makes clang optimize one file, and SwiftPM and Xcode build a dependency pinned by tag that carries the flag
         .unsafeFlags(["-O2"], .when(configuration: .debug)),
       ]),
     .target(name: "OneDB", dependencies: ["CSQLite"], swiftSettings: strict),

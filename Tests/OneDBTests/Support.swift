@@ -3,15 +3,13 @@ import Foundation
 
 @testable import OneDB
 
-/// What SQLite answered a connection of the tests' own, outside the package.
 struct SQLiteSaid: Error, CustomStringConvertible {
   let code: Int32
   let message: String
   var description: String { "SQLite said \(code): \(message)" }
 }
 
-/// A connection of SQLite's own to the file at `path`, having run `sql`: it holds what `sql` left open (a lock, a
-/// transaction) until the caller closes it with `sqlite3_close_v2`.
+/// Holds what `sql` left open (a lock, a transaction) until the caller closes it with `sqlite3_close_v2`.
 func otherConnection(_ path: String, flags: Int32, running sql: String) throws -> OpaquePointer {
   var opened: OpaquePointer?
   let code = sqlite3_open_v2(path, &opened, flags, nil)

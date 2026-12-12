@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Needs the network (the upstream step). The tree its last line names is the one a commit of the working files as they
-# stand will have.
-#   scripts/gate.sh
+# Needs the network. The tree its last line names is the one a commit of the working files as they stand will have.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 PATH=$HOME/.local/share/swiftly/bin:$PATH
@@ -9,7 +7,6 @@ logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 began=$SECONDS
 
-# the Xcode toolchain's swift-format on macOS, swift.org's on Linux
 if command -v xcrun >/dev/null; then format=(xcrun swift-format); else format=(swift-format); fi
 
 run() {
@@ -19,7 +16,7 @@ run() {
   timeout --kill-after=10 "$bound" "$@" >"$logs/$step.log" 2>&1 || status=$?
   if [ "$status" -ne 0 ]; then
     cat "$logs/$step.log"
-    # 124: ended at its bound; 137: killed ten seconds after it, having ignored that
+    # 124: ended at its bound; 137: killed ten seconds after it
     case $status in 124 | 137) echo "gate: $step ran past its bound of $bound" ;; esac
     echo "gate: failed at $step (status $status)"
     exit 1

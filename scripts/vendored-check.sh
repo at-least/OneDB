@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Refuses a vendored SQLite source whose bytes are not the ones scripts/update-sqlite.sh wrote: NOTICE holds each
-# file's SHA-256.
-#   scripts/vendored-check.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
 status=0

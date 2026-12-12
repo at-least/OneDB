@@ -1,6 +1,5 @@
 import Foundation
 
-/// One value as SQLite stores it.
 public enum SQLiteValue: Hashable, Sendable {
   case integer(Int64)
   case real(Double)
@@ -19,10 +18,8 @@ public enum SQLiteValue: Hashable, Sendable {
   }
 }
 
-/// A type bound to a parameter and read from a column. Internal, so the set is closed: `SQL`'s interpolations and
-/// `SQLiteRow`'s subscripts name each type.
+/// Internal, so the set is closed: `SQL`'s interpolations and `SQLiteRow`'s subscripts name each type.
 protocol SQLiteConvertible: Sendable {
-  /// The value as SQLite stores it; a Date outside the years of its stored form has none.
   var sqliteValue: SQLiteValue { get throws(DateOutOfRange) }
   init?(sqliteValue: SQLiteValue)
   static var sqliteTypeName: String { get }
@@ -56,7 +53,7 @@ extension Int: SQLiteConvertible {
 
 extension Double: SQLiteConvertible {
   var sqliteValue: SQLiteValue { .real(self) }
-  /// An INTEGER too, where a Double holds it exactly: an aggregate of integers comes back INTEGER.
+  /// An INTEGER too: an aggregate of integers comes back INTEGER.
   init?(sqliteValue: SQLiteValue) {
     switch sqliteValue {
     case .real(let value): self = value
@@ -113,19 +110,13 @@ extension Date: SQLiteConvertible {
   static var sqliteTypeName: String { "Date" }
 }
 
-/// A Date with no stored form. Whoever binds it knows its statement and its number there, and throws
-/// `SQLiteError.dateOutOfRange` with them.
 struct DateOutOfRange: Error {
   let date: Date
 }
 
-/// GRDB's stored form of a Date, byte for byte: the millisecond rounded half up, as GRDB's DateFormatter writes it, in
-/// the proleptic Gregorian calendar, which GRDB's agrees with from 1583 on. Years 1601 to 9999 alone: outside them
-/// GRDB counts by the Julian calendar or writes five digits. A text reads back as the double nearest its millisecond
-/// (one correctly rounded division). GRDB 7.12.1 reads back the same double except within 2^22 seconds (48.5 days)
-/// of 2001-01-01, where its Date, made by Foundation's Calendar from components with a nanosecond field, is up to
-/// 4.7e-10 seconds off (measured on Linux x86_64). Tests/TestSupport/Goldens/grdb-dates.tsv is GRDB's own text and
-/// read-back for 9,009 instants; the five it has in that span GRDB reads back as the nearest double too.
+/// GRDB's stored form of a Date, byte for byte (Tests/TestSupport/Goldens/grdb-dates.tsv). Years 1601 to 9999 alone:
+/// outside them GRDB counts by the Julian calendar or writes five digits. A text reads back as the double nearest its
+/// millisecond; GRDB 7.12.1's Date is up to 4.7e-10 s off that within 2^22 s of 2001-01-01 (measured, Linux x86_64).
 private enum StoredTime {
   private static let millisecondsFrom1970To1601: Int64 = -11_644_473_600_000
   private static let millisecondsFrom1970ToEndOf9999: Int64 = 253_402_300_799_999
@@ -196,7 +187,7 @@ private enum StoredTime {
     }
   }
 
-  /// H. Hinnant's days_from_civil, its `yoe`, `doy` and `doe` written out; a year there begins in March.
+  /// H. Hinnant's days_from_civil, its `yoe`, `doy` and `doe` spelled out.
   private static func daysFromCivil(year: Int64, month: Int64, day: Int64) -> Int64 {
     let yearFromMarch = month <= 2 ? year - 1 : year
     let era = (yearFromMarch >= 0 ? yearFromMarch : yearFromMarch - 399) / 400
@@ -206,7 +197,7 @@ private enum StoredTime {
     return era * 146_097 + dayOfEra - 719_468
   }
 
-  /// H. Hinnant's civil_from_days, its `doe`, `yoe`, `doy` and `mp` written out; a year there begins in March.
+  /// H. Hinnant's civil_from_days, its `doe`, `yoe`, `doy` and `mp` spelled out.
   private static func civilFromDays(_ days: Int64) -> (Int64, Int64, Int64) {
     let daysFromEraZero = days + 719_468
     let era = (daysFromEraZero >= 0 ? daysFromEraZero : daysFromEraZero - 146_096) / 146_097

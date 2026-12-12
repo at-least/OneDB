@@ -33,8 +33,6 @@ import Testing
       "the verdict on action \(action) for a body is \(got), want .deny(.connectionSetting)")
   }
 
-  /// A text after a call's first statement is parsed only to learn whether it holds a statement: nothing of it may
-  /// act, and what it was denied for is no refusal of the call's.
   @Test(arguments: [
     SQLITE_SELECT, SQLITE_READ, SQLITE_INSERT, SQLITE_PRAGMA, SQLITE_CREATE_TABLE,
     SQLITE_TRANSACTION, SQLITE_ATTACH, SQLITE_CREATE_TEMP_TABLE,

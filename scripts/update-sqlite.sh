@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
-# Vendors the SQLite release sqlite.org's download page offers (the newest: the page lists no other): writes
-# Sources/CSQLite's two sources, NOTICE's first section and Tests/OneDBTests/Pinned.swift. Needs curl, unzip,
-# openssl (3.x, for sha3-256).
-#   scripts/update-sqlite.sh
-# Then run the gate: `PRAGMA compile_options` and the version tests say what the new release changed.
+# Needs curl, unzip and openssl 3.x (for sha3-256). The download page lists one release, the newest.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/OneDB-update.XXXXXX")

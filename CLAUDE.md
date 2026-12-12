@@ -8,12 +8,11 @@
   an error case whose words name the fix otherwise. Read swiftc's own words for the mistake first: where it says only
   "failed to produce diagnostic for expression", an `@available(*, unavailable, message:)` overload says the fix
   (SQL.swift has one).
-- A test that goes in and out through the public API alone is an acceptance test, in Tests/OneDBAcceptanceTests:
-  its files `import OneDB`, so the compiler refuses an internal, and the gate's `boundary` step refuses `@testable`
-  and `import CSQLite` there and in Tests/TestSupport (the helpers both targets share). A test that needs an internal
-  or SQLite's C API is a unit test, in Tests/OneDBTests.
-- A test's wait is bounded (Tests/TestSupport/Support.swift's `patience`) and throws when it runs out: a thread
-  blocked for good is ended by no time limit, and hangs the run.
+- A test that goes in and out through the public API alone is an acceptance test, in Tests/OneDBAcceptanceTests; one
+  that needs an internal or SQLite's C API is a unit test, in Tests/OneDBTests. Tests/TestSupport holds the helpers
+  both share.
+- A test waits through Tests/TestSupport's helpers (`waitFor`, `until`, `offPool`, `Latch`), bounded by `patience`, which
+  throw when it runs out: a thread blocked for good is ended by no time limit, and hangs the run.
 
 ## On macOS
 

@@ -45,7 +45,6 @@ import Testing
         try run("INSERT INTO \"t\" (\"x\") VALUES (\(n))", on: connection)
       }
       try run(usedAgain, on: connection)
-      // two more than are kept: the CREATE goes, then one of the two
       try run("INSERT INTO \"t\" (\"x\") VALUES (-1)", on: connection)
       try run("INSERT INTO \"t\" (\"x\") VALUES (-2)", on: connection)
       #expect(connection.keeps(usedAgain), "the statement made second and used again last went")

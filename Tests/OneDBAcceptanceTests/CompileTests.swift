@@ -2,7 +2,7 @@ import Foundation
 import TestSupport
 import Testing
 
-// The plants are compiled by a process this test starts (swiftc): iOS has no Process, so none of this is built there.
+// iOS has no Process to run swiftc.
 #if !os(iOS)
   struct Compiled {
     let exit: Int32
@@ -10,7 +10,7 @@ import Testing
   }
 #endif
 
-/// At or above the test runner or the test bundle: on macOS the runner is the xctest host, in the toolchain.
+/// The bundle is a start too: on macOS the runner is the xctest host, in the toolchain.
 func productsFolder() throws -> URL {
   let fileManager = FileManager.default
   let starts = [Bundle.main.executableURL, Bundle(for: Anchor.self).bundleURL].compactMap { $0 }
@@ -62,7 +62,7 @@ private final class Anchor {}
     // longer than `patience`: seventeen compilers start side by side
     guard exited.wait(timeout: .now() + .seconds(180)) == .success else {
       process.terminate()
-      throw NeverHappened()  // names this line
+      throw NeverHappened()
     }
     return Compiled(
       exit: process.terminationStatus, diagnostics: try String(contentsOf: log, encoding: .utf8))
@@ -214,7 +214,6 @@ private final class Anchor {}
       ),
     ]
 
-    /// What refuses a plant is its fault, not the command.
     @Test func theSameCommandBuildsWhatIsWrittenRight() async throws {
       try await withScratch { folder in
         let control = try compile(

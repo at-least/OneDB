@@ -185,12 +185,11 @@ import Testing
       try await db.write { tx in
         try rebuildParents(tx, copying: true)
       }
-      // why the other write exists: the DROP ran the child's ON DELETE CASCADE
       #expect(try await children(db) == [])
     }
   }
 
-  /// The package's own PRAGMA that turns enforcement off and on is a kept statement, and acts each time it runs.
+  /// A second time: the PRAGMA that turns enforcement off and on is a kept statement.
   @Test func aSecondRebuildWithoutForeignKeysKeepsTheChildrenToo() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

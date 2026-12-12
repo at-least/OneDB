@@ -35,7 +35,6 @@ extension TransactionTests {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      // every reader is held, so a read called now waits
       let held = (0..<4).map { _ in Latch() }
       let holders = held.map { latch in Task { try await db.read { _ in try latch.hold() } } }
       for latch in held { try await latch.waitEntered() }
@@ -47,7 +46,7 @@ extension TransactionTests {
       }
       await order.allCalled()
       let closing = Task { await db.close() }
-      // close has begun once a call is refused; a write, which waits for no held reader
+      // a write, not a read: a read waits for the held readers
       let refusals = Counter()
       try await until {
         refusals.now > 0
@@ -93,7 +92,6 @@ extension TransactionTests {
   @Test func aCallerCancelledBeforeItsReadStartsNeverRunsTheBody() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      // every reader is held, so a read called now waits
       let held = (0..<4).map { _ in Latch() }
       let holders = held.map { latch in Task { try await db.read { _ in try latch.hold() } } }
       for latch in held { try await latch.waitEntered() }
@@ -133,7 +131,6 @@ extension TransactionTests {
           }
         }
       }
-      // each is inside its body while the three before it still are
       for latch in held { try await latch.waitEntered() }
       #expect(inside.now == 4, "\(inside.now) reads were inside their bodies at once, want 4")
       for latch in held { latch.release() }
@@ -141,7 +138,7 @@ extension TransactionTests {
     }
   }
 
-  /// Ten seconds long: the wait is fixed, and nothing but another connection's lock held through it gives `busy`.
+  /// Ten seconds: the busy timeout is fixed, and only another connection's lock held through it gives `busy`.
   @Test func aWriteThatWaitedTenSecondsForAnotherConnectionsLockIsBusyAndToldSo() async throws {
     try await withScratch { folder in
       let holding = try await freshDatabase(folder)
@@ -173,7 +170,6 @@ extension TransactionTests {
     }
   }
 
-  /// Ten seconds long, as the test above, beside which it runs.
   @Test func aVacuumThatWaitedTenSecondsForAnotherConnectionsLockSaysItWasBusyInVacuum()
     async throws
   {

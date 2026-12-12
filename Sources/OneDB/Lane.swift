@@ -1,6 +1,5 @@
-// Threads that pull from one FIFO, chosen over an actor on a custom executor: a job is the whole synchronous
-// transaction, so an actor would add nothing but a second queue, and the readers are a fair pool with no checkout
-// step to leak a connection when its caller is cancelled.
+// Threads pulling one FIFO, not an actor on a custom executor: a job is a whole synchronous transaction, so an actor
+// adds only a second queue, and a pool with no checkout step leaks no connection when its caller is cancelled.
 import Dispatch
 import Foundation
 import Synchronization
@@ -8,11 +7,8 @@ import Synchronization
 final class Lane: Sendable {
   private struct State {
     var jobs: [@Sendable (Connection) -> Void] = []
-    /// False from the first step of a close: no call is queued after it.
     var takesCalls = true
-    /// The threads end once no job is queued.
     var isClosed = false
-    /// The threads that have not closed their connection yet.
     var openConnections: Int
     var awaitingClose: [CheckedContinuation<Void, Never>] = []
   }
@@ -33,12 +29,10 @@ final class Lane: Sendable {
     }
   }
 
-  /// From here every call is refused (`SQLiteError.closed`); those already queued still run.
   func stopTakingCalls() {
     queue.withLock { $0.takesCalls = false }
   }
 
-  /// Ends the threads once the queued calls have run; each closes its connection as it ends.
   func close() {
     let isFirstClose = queue.withLock { state in
       defer {
@@ -50,7 +44,6 @@ final class Lane: Sendable {
     if isFirstClose { for _ in 0..<threadCount { ready.signal() } }
   }
 
-  /// `close`, returning once every connection is closed.
   func closeAndWait() async {
     close()
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
@@ -81,7 +74,6 @@ final class Lane: Sendable {
     }
   }
 
-  /// False when the lane takes no more calls: no thread would run the job, and its caller would wait for good.
   private func enqueue(_ job: @escaping @Sendable (Connection) -> Void) -> Bool {
     let taken = queue.withLock { state in
       guard state.takesCalls else { return false }
@@ -92,7 +84,6 @@ final class Lane: Sendable {
     return taken
   }
 
-  /// What a thread finds when it wakes. The lane is closed only once no job is queued.
   private enum Next {
     case job(@Sendable (Connection) -> Void)
     case nothing
@@ -124,8 +115,7 @@ final class Lane: Sendable {
   }
 }
 
-/// One call's work and its caller's continuation. Every move between states is under the lock, and the work is
-/// dropped before the caller resumes.
+/// The work is dropped before the caller resumes, as `perform`'s `withoutActuallyEscaping` requires.
 private final class Job<T: Sendable>: @unchecked Sendable {
   typealias Work = (Connection) throws -> T
 
@@ -153,7 +143,6 @@ private final class Job<T: Sendable>: @unchecked Sendable {
     }
   }
 
-  /// Ends a job that has not started with `error`; one running or finished is left as it is.
   func refuse(_ error: any Error) {
     let waiting: CheckedContinuation<T, any Error>? = lock.withLock {
       switch state {

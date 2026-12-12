@@ -1,15 +1,12 @@
 import CSQLite
 import Foundation
 
-/// A file SQLite will not put in WAL mode. No file on disk is one under SQLite's default VFS, and `Connection.init`
-/// names no other: `PRAGMA journal_mode = WAL` answers the mode the file stays in, with no error, only where the
-/// file was opened without shared memory. So the process's default VFS is replaced, once and for good, by one that
-/// opens a database named `fileName` through SQLite's own "unix-dotfile" VFS, which has none, and every other file
-/// through "unix" as before.
+/// SQLite keeps a file out of WAL only where it was opened without shared memory, and `Connection.init` names no
+/// VFS: so the default VFS opens `fileName` through "unix-dotfile", which has none, and every other file through
+/// "unix".
 enum NoSharedMemory {
   static let fileName = "no-shared-memory.db"
 
-  /// Whether the default VFS is the one described above; it is made so at the first ask.
   static let isInstalled: Bool = {
     guard let standard = posix else { return false }
     let byName = UnsafeMutablePointer<sqlite3_vfs>.allocate(capacity: 1)

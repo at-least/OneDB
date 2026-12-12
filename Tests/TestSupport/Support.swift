@@ -26,7 +26,6 @@ public func count(_ db: SQLiteDatabase) async throws -> Int64 {
   try await db.read { tx in try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"] ?? -1 }
 }
 
-/// The longest a test waits for anything; past it the wait throws `NeverHappened`.
 public let patience = DispatchTimeInterval.seconds(20)
 
 public func waitFor(
@@ -55,7 +54,7 @@ public final class Latch: Sendable {
   public func release() { released.signal() }
 }
 
-/// The wait that ran out, by where its test wrote it: a test's thrown error is reported with no line of its own.
+/// Carries its own file and line: a test's thrown error is reported with no line of its own.
 public struct NeverHappened: Error, CustomStringConvertible {
   public let file: String
   public let line: Int
@@ -74,7 +73,6 @@ public func until(_ happened: () -> Bool, file: String = #fileID, line: Int = #l
   }
 }
 
-/// Runs `step` again and again until `happened` answers true after one; throws when `patience` ran out.
 public func until(
   _ happened: () -> Bool, after step: () async throws -> Void, file: String = #fileID,
   line: Int = #line
@@ -99,9 +97,8 @@ public func offPool(
   }
 }
 
-/// Tasks started on it (`Task(executorPreference:)`) run one at a time, each from its start to its first wait, in the
-/// order started: the call a task makes first thing is queued before the one a later task makes. Without it no
-/// test could say which of two tasks called first.
+/// Runs the tasks started on it one at a time, each to its first wait, in the order started: without it no test could
+/// say which of two tasks called first.
 public final class CallOrder: TaskExecutor {
   private let queue = DispatchQueue(label: "calls in order")
   public init() {}
@@ -111,7 +108,6 @@ public final class CallOrder: TaskExecutor {
     queue.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
   }
 
-  /// Returns once every task started on it so far has made its first call.
   public func allCalled() async {
     await Task(executorPreference: self) {}.value
   }

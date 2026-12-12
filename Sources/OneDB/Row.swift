@@ -1,7 +1,6 @@
 import Foundation
 
-/// The column names of one statement's rows, and where each stands. A class, so that each row holds one reference to
-/// its statement's column names and not a copy of them.
+/// A class, so that each row holds one reference to its statement's column names and not a copy.
 final class Columns: Sendable {
   fileprivate let sql: String
   let names: [String]
@@ -29,15 +28,11 @@ final class Columns: Sendable {
   }
 }
 
-/// One row of a result, its values copied out of SQLite: it outlives the statement and the transaction.
+/// Its values are copied out of SQLite: it outlives the statement and the transaction.
 public struct SQLiteRow: Sendable {
   let columns: Columns
   let values: [SQLiteValue]
 
-  /// The value of the column named `name` (exactly, as the SELECT names it), as the type the place it is read into
-  /// asks for: one of the closed set, or an Optional of one for a column that may be NULL. Throws when no column or
-  /// more than one has that name, or when the value does not fit the type (NULL into a non-Optional included). Read
-  /// as `SQLiteValue`, a NULL is `.null`; as `SQLiteValue?`, nil.
   public subscript(_ name: String) -> Int64 { get throws(SQLiteError) { try value(name) } }
   public subscript(_ name: String) -> Int64? { get throws(SQLiteError) { try optional(name) } }
   public subscript(_ name: String) -> Int { get throws(SQLiteError) { try value(name) } }
@@ -54,14 +49,12 @@ public struct SQLiteRow: Sendable {
   public subscript(_ name: String) -> Date? { get throws(SQLiteError) { try optional(name) } }
   public subscript(_ name: String) -> SQLiteValue { get throws(SQLiteError) { try value(name) } }
 
-  // Kept though `SQLiteValue` has `.null`: without it `let v: SQLiteValue? = try row["x"]` still builds, through the
-  // subscript above, and holds `.some(.null)` for a NULL, which no `== nil` finds. No unavailable overload refuses
-  // that (the compiler prefers the promotion), so the Optional reads a NULL as nil, as every other type's does.
+  // Without it `let v: SQLiteValue? = try row["x"]` builds through the one above and holds `.some(.null)`, which no
+  // `== nil` finds; no unavailable overload can refuse that, the compiler preferring the promotion.
   public subscript(_ name: String) -> SQLiteValue? {
     get throws(SQLiteError) { try optional(name) }
   }
 
-  /// Any other type: refused where it is written, with the fix.
   @available(
     *, unavailable,
     message:
@@ -77,7 +70,6 @@ public struct SQLiteRow: Sendable {
     try optional(at: try columns.position(of: name), named: name)
   }
 
-  /// The value of a row with one column.
   func only<T: SQLiteConvertible>() throws(SQLiteError) -> T {
     try value(at: 0, named: columns.names[0])
   }

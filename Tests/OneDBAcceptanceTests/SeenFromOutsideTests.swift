@@ -53,9 +53,7 @@ extension ValueTests {
     }
   }
 
-  /// Within 2^22 seconds (48.5 days) of 2001-01-01 GRDB 7.12.1 reads some texts back as a neighbouring double, up
-  /// to 4.7e-10 seconds away; here every text reads back as the double nearest its millisecond. The bits below
-  /// are that quotient, computed outside Swift; GRDB's for these four texts are each one lower.
+  /// The bits are each text's quotient, computed outside Swift: GRDB 7.12.1 reads these four one double lower.
   @Test func aStoredTimeNear2001ReadsBackAsTheDoubleNearestItsMillisecond() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -183,7 +181,6 @@ extension SQLTests {
   @Test func aParameterByHandIsRefusedAmongMoreValuesThanHalfOfSQLitesLimit() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      // 16384 values, by doubling
       var list: SQL = "\(0)"
       for _ in 0..<14 { list = "\(sql: list), \(sql: list)" }
       let whole: SQL = "SELECT 1 AS \"x\" WHERE \(0) IN (\(sql: list))"
@@ -315,7 +312,6 @@ extension FileTests {
       }
       try await db.write { tx in try tx.execute("DELETE FROM \"notes\" WHERE \"body\" = \(secret)")
       }
-      // the log goes into the file and is removed: what is left is the database alone
       await db.close()
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
       let bytes = try Data(contentsOf: file)
@@ -345,7 +341,6 @@ extension FileTests {
     }
   }
 
-  /// The write under way when close is called runs to its end and commits; close returns only after it.
   @Test func closeWaitsForTheWriteUnderWayAndRefusesTheCallsMadeAfterIt() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

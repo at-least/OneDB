@@ -110,8 +110,8 @@ At run time, before SQLite runs anything, a call is refused when
   view or trigger);
 - a read's statement would write;
 - `execute` is given a statement that returns rows, or `rows` one that returns none;
-- a value was interpolated where SQLite takes no parameter (inside quotes, or in a name's place), or right after
-  `ORDER BY` or `GROUP BY`, where it would be a constant that orders nothing;
+- a value was interpolated where SQLite takes no parameter (inside quotes, or in a name's place), or as the whole
+  first term of an `ORDER BY`, `GROUP BY` or `PARTITION BY`, where it would be a constant that orders nothing;
 - `value` or `values` is given a statement of more than one column;
 - the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values interpolated and
   no others;

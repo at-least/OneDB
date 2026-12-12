@@ -154,7 +154,6 @@ extension ValueTests {
       let db = try await freshDatabase(folder)
       let row = try #require(
         try await db.read { tx in try tx.row("SELECT '2000-02-29 12:00:00.000' AS \"at\"") })
-      // 306 days and 12 hours before 2001
       #expect(try row["at"] as Date == Date(timeIntervalSinceReferenceDate: -306 * 86_400 - 43_200))
     }
   }

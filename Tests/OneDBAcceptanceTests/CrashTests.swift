@@ -77,7 +77,7 @@ struct Child {
         (try? FileManager.default.attributesOfItem(atPath: path + "-wal")[.size] as? Int) ?? 0
       #expect(child.kill() == SIGKILL)
       #expect(said == "inside", "the child stopped before its transaction")
-      // 200 rows of 64 KiB overflow SQLite's page cache: the half transaction's pages were in the log (`-wal`) when it died
+      // 200 rows of 64 KiB overflow SQLite's page cache, so the half transaction's pages reach the log before the kill
       #expect(wal > 4 << 20, "the WAL held \(wal) bytes")
       let db = try SQLiteDatabase(path: path)
       let integrity: [String] = try await db.write { tx in

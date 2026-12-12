@@ -4,8 +4,7 @@ import TestSupport
 import Testing
 
 extension FileTests {
-  /// What is in the log alone is SQLite's own doing (no checkpoint before 1000 pages); what `close()` leaves is the
-  /// package's.
+  /// SQLite runs no checkpoint before 1000 pages: the table reaches the file only through `close()`.
   @Test func aCopyOfTheFileWithoutItsLogLacksACommittedTableUntilClose() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "whole.db").path
@@ -40,7 +39,7 @@ extension FileTests {
     }
   }
 
-  /// SQLite's own doing: the log keeps the pages written before the delete until it is emptied into the file.
+  /// SQLite's log keeps the pages written before the delete until it is emptied into the file.
   @Test func aDeletedRowsTextStaysInTheLogUntilCloseAndIsInNoFileAfter() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

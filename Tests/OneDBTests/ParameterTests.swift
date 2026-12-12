@@ -40,7 +40,6 @@ import Testing
       SQL.highestParameterNumber == Int(sqlite3_limit(handle, SQLITE_LIMIT_VARIABLE_NUMBER, -1)))
   }
 
-  /// 16383 values are numbered up to 32766, SQLite's highest.
   @Test func halfOfSQLitesParameterNumbersInValuesStillStandApartAsParameters() throws {
     let got = try #require(SQL.valuesApart(in: Array(repeating: ",", count: 16384)))
     #expect(got.asParameters, "16383 values stand apart as NULL, want as parameters")
@@ -53,13 +52,10 @@ import Testing
     #expect(!got.text.contains("?"), "the text apart of 16384 values holds a parameter, want none")
   }
 
-  /// The parameters of one statement as `writesAValuesParameterByHand` is given them.
   struct Parameters: Sendable, CustomTestStringConvertible {
-    /// What sets the case apart, in words.
     let what: String
     let valueCount: Int
     let names: [String?]
-    /// Nil where SQLite refused the text apart.
     let namesApart: [String?]?
     var apartAsParameters = true
     let isByHand: Bool
@@ -98,14 +94,12 @@ import Testing
 
   /// SQLite takes a statement with a value inside a quoted name only as it is: its text apart is refused.
   @Test(arguments: [
-    // the value's name written again as a parameter
     Parameters(
       what: "every value's name, as many parameters", valueCount: 1, names: [":value1"],
       namesApart: nil, isByHand: true),
     Parameters(
       what: "every value's name in another order", valueCount: 2,
       names: [":value2", ":value1"], namesApart: nil, isByHand: true),
-    // the bind names the first of these, `parameterFault` the others
     Parameters(
       what: "one value's name missing", valueCount: 2, names: [":value2"], namesApart: nil,
       isByHand: false),
@@ -165,20 +159,15 @@ import Testing
   }
 
   @Test(arguments: [
-    // no value at all, and a value that stands elsewhere
     ["SELECT \"x\" FROM \"t\" ORDER BY \"x\""],
     ["SELECT \"x\" FROM \"t\" WHERE \"x\" = ", " ORDER BY \"x\""],
-    // a value that begins an expression
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " = \"x\" DESC"],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " + \"x\""],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " || \"x\""],
-    // a word that only begins as one that ends a term does
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " ascending"],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " IS NULL"],
-    // a later term is not looked at
     ["SELECT \"x\" FROM \"t\" ORDER BY \"x\", ", ""],
     ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" + ", ""],
-    // BY after another word, and a word that only ends as ORDER does not count for less
     ["SELECT \"x\" FROM \"t\" WHERE \"x\" IS NOT DISTINCT FROM \"BY\" BY ", ""],
     ["SELECT \"x\" FROM \"t\" ORDER ", ""],
   ])

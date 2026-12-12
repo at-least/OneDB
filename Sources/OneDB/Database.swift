@@ -4,15 +4,11 @@ public final class SQLiteDatabase: Sendable {
   private let writer: Lane
   private let readers: Lane
 
-  /// Opens (creating it if needed) the file at `path` in WAL mode, with four reader connections and a wait of ten
-  /// seconds for another connection's lock before `SQLiteError.busy`; foreign keys are enforced (Package.swift's define) and
-  /// each commit is synced (SQLite's default). Blocks the caller while it opens; refuses `:memory:`, the empty path, a path
-  /// holding a NUL, a file this process may not write and a file that cannot be put in WAL mode.
+  /// Blocks the caller while it opens the file, creating it if needed.
   public convenience init(path: String) throws(SQLiteError) {
     try self.init(path: path, readers: 4, busyTimeout: .seconds(10))
   }
 
-  /// The tests' way to another reader count and wait.
   init(path: String, readers readerCount: Int, busyTimeout: Duration) throws(SQLiteError) {
     let writerConnection = try Connection(path: path, writer: true, busyTimeout: busyTimeout)
     var readerConnections: [Connection] = []
@@ -30,30 +26,25 @@ public final class SQLiteDatabase: Sendable {
     readers = Lane(readerConnections, name: "sqlite reader")
   }
 
-  /// The tests' way to know a call is queued.
   var readerCount: Int { readers.threadCount }
 
-  /// Without `close`, the connections close some time after the last reference goes, each on its own thread.
   deinit {
     writer.close()
     readers.close()
   }
 
-  /// Closes every connection and returns once the file is no longer open here: the calls already made run first,
-  /// and each made after this one throws `SQLiteError.closed`. The writer closes last, which empties the log file
-  /// beside the database (`-wal`) into it and removes it, where no other process has the file open. A second call
-  /// returns at once.
+  /// Returns once the file is no longer open here: the calls already made run first, later ones throw
+  /// `SQLiteError.closed`. The writer closes last, which folds the `-wal` file into the database where no other
+  /// process has it open.
   public func close() async {
     writer.stopTakingCalls()
     await readers.closeAndWait()
     await writer.closeAndWait()
   }
 
-  /// One IMMEDIATE transaction on the writer connection, `body` its only statements, committed when `body` returns
-  /// and rolled back when it throws. Writes run one at a time, in the order called. `body` is synchronous: nothing can
-  /// be awaited while the write lock is held. A caller cancelled before its write starts gets `CancellationError`
-  /// and the body never runs; once started, the body runs to its end and the transaction ends as above. The result
-  /// may go unused: a body of one `execute` returns its count.
+  /// One IMMEDIATE transaction, rolled back when `body` throws; writes run one at a time, in the order called.
+  /// Synchronous, so nothing is awaited while the write lock is held. Cancelled before it starts: `CancellationError`
+  /// and the body never runs; once started, it runs to its end.
   @discardableResult
   public func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) throws -> T) async throws -> T {
     try await writer.perform { connection in
@@ -61,8 +52,6 @@ public final class SQLiteDatabase: Sendable {
     }
   }
 
-  /// A body that awaits. Without this, swiftc says only that an async function was passed where a synchronous one is
-  /// expected.
   @available(
     *, unavailable,
     message:
@@ -74,11 +63,8 @@ public final class SQLiteDatabase: Sendable {
     fatalError("unavailable")
   }
 
-  /// A write for a migration that rebuilds a table others reference (create the new one, copy, DROP the old, RENAME):
-  /// foreign keys are not enforced while `body` runs, so the DROP deletes no child row and runs no ON DELETE action.
-  /// Before the commit every reference in the file is checked, and a row left referring to nothing throws
-  /// `SQLiteError.foreignKeyViolations` and rolls everything back. Otherwise as `write`; enforcement is on again
-  /// when the call returns, however it ended.
+  /// For a migration that rebuilds a table others reference: foreign keys are not enforced while `body` runs, so a
+  /// DROP deletes no child row; every reference is checked before the commit. Otherwise as `write`.
   @discardableResult
   public func writeWithoutForeignKeys<T: Sendable>(
     _ body: @Sendable (SQLiteWriteTx) throws -> T
@@ -91,13 +77,8 @@ public final class SQLiteDatabase: Sendable {
     }
   }
 
-  /// Rebuilds the file without the pages its deleted rows left free, so that it takes the space its rows need: what
-  /// follows a large deletion. SQLite runs VACUUM in no transaction, so no body can; it runs here on the writer
-  /// connection, in its turn among the writes, and needs free disk space of about the file's size while it runs.
-  /// Reads go on beside it and it waits for none. The file has its new size once the log has been copied into it,
-  /// which is done before this returns unless a read under way still needs the log: then at a later write. The log
-  /// file beside it (`-wal`) is not made smaller, by this or by anything while the database is open: it keeps the
-  /// size of the largest write since, and goes at `close()`. Returns whether the file has its new size already.
+  /// Whether the file has its new size already: not while a read under way still needs the log, and then a later
+  /// write brings it. Needs free disk space of about the file's size; the `-wal` file keeps its size until `close()`.
   @discardableResult
   public func vacuum() async throws -> Bool {
     try await writer.perform { connection in try connection.vacuum() }
@@ -125,15 +106,12 @@ public final class SQLiteDatabase: Sendable {
     }
   }
 
-  /// Runs `body` with `tx`, then ends `tx`: it is ended before its transaction is, so a value that escaped its body
-  /// never meets a later call's transaction.
+  /// `tx` ends before its transaction does, so a value that escaped its body never meets a later call's.
   private static func run<Tx: SQLiteReadTx, T>(_ body: (Tx) throws -> T, with tx: Tx) throws -> T {
     defer { tx.end() }
     return try body(tx)
   }
 
-  /// A body that awaits. Without this, swiftc says only that an async function was passed where a synchronous one is
-  /// expected.
   @available(
     *, unavailable,
     message:
@@ -145,8 +123,7 @@ public final class SQLiteDatabase: Sendable {
     fatalError("unavailable")
   }
 
-  /// One snapshot, taken when `body` starts, on one of the reader connections: a write that commits while `body`
-  /// runs is not seen by it. Reads run side by side, as many as the reader connections. Cancellation as `write`'s.
+  /// One snapshot, taken when `body` starts; reads run side by side. Cancellation as `write`'s.
   public func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) throws -> T) async throws -> T {
     try await readers.perform { connection in
       try connection.control("BEGIN DEFERRED", during: .beginRead)
@@ -164,8 +141,6 @@ public final class SQLiteDatabase: Sendable {
     }
   }
 
-  /// A body that awaits. Without this, swiftc says only that an async function was passed where a synchronous one is
-  /// expected.
   @available(
     *, unavailable,
     message:
@@ -178,11 +153,8 @@ public final class SQLiteDatabase: Sendable {
   }
 }
 
-/// A read's access to its snapshot, given only to `read`'s body (and, as `SQLiteWriteTx`, to `write`'s). It is not
-/// Sendable, so it cannot be captured by a Task, and it refuses every use once its body has returned.
 public class SQLiteReadTx {
   private var connection: Connection?
-  /// Whether a statement that writes is refused (`writeInRead`): true of a read's, false of a write's.
   private let isReadOnly: Bool
 
   fileprivate init(_ connection: Connection, readOnly: Bool) {
@@ -198,20 +170,15 @@ public class SQLiteReadTx {
     return connection
   }
 
-  /// Every row of one statement that returns rows.
   public func rows(_ sql: SQL) throws(SQLiteError) -> [SQLiteRow] {
     try rows(sql, atMostOne: false, oneColumn: false)
   }
 
-  /// The one row of a statement that returns at most one, or nil; a second row is refused (`severalRows`), never
-  /// dropped.
   public func row(_ sql: SQL) throws(SQLiteError) -> SQLiteRow? {
     try rows(sql, atMostOne: true, oneColumn: false).first
   }
 
-  /// The one value of a statement that returns one column and at most one row, as the type the place it is read
-  /// into asks for: nil when there is no row and when the value is NULL. A second row is refused (`severalRows`)
-  /// and so is a second column (`notOneColumn`).
+  /// Nil for no row and for NULL.
   public func value(_ sql: SQL) throws(SQLiteError) -> Int64? { try one(sql) }
   public func value(_ sql: SQL) throws(SQLiteError) -> Int? { try one(sql) }
   public func value(_ sql: SQL) throws(SQLiteError) -> Double? { try one(sql) }
@@ -220,8 +187,6 @@ public class SQLiteReadTx {
   public func value(_ sql: SQL) throws(SQLiteError) -> Data? { try one(sql) }
   public func value(_ sql: SQL) throws(SQLiteError) -> Date? { try one(sql) }
 
-  /// The value of every row of a statement that returns one column; a second column is refused (`notOneColumn`).
-  /// Read into an array of Optionals, a NULL is nil; into any other, a NULL is refused (`mismatch`).
   public func values(_ sql: SQL) throws(SQLiteError) -> [Int64] { try column(sql) }
   public func values(_ sql: SQL) throws(SQLiteError) -> [Int] { try column(sql) }
   public func values(_ sql: SQL) throws(SQLiteError) -> [Double] { try column(sql) }
@@ -237,7 +202,6 @@ public class SQLiteReadTx {
   public func values(_ sql: SQL) throws(SQLiteError) -> [Data?] { try optionalColumn(sql) }
   public func values(_ sql: SQL) throws(SQLiteError) -> [Date?] { try optionalColumn(sql) }
 
-  /// Any other type: refused where it is written, with the fix.
   @available(
     *, unavailable,
     message:
@@ -245,7 +209,6 @@ public class SQLiteReadTx {
   )
   public func value<T>(_ sql: SQL) throws(SQLiteError) -> T { fatalError("unavailable") }
 
-  /// Any other type: refused where it is written, with the fix.
   @available(
     *, unavailable,
     message:
@@ -277,16 +240,12 @@ public class SQLiteReadTx {
     }
   }
 
-  /// Checks one statement as a call would before SQLite runs it, and runs nothing: its tables and columns are
-  /// resolved against the schema as it stands in this transaction, and every refusal a call makes before running
-  /// is made here, but those its values alone show (a NaN, a Date outside its years) and those that depend on the call
-  /// (`execute` for rows, a write in a read). For a test that prepares every statement of a program, the ones no test runs included.
+  /// Runs nothing, and makes every refusal a call makes before running but those its values alone show (a NaN, a
+  /// Date outside its years) and those of the call (`execute` for rows, a write in a read).
   public func prepare(_ sql: SQL) throws(SQLiteError) {
     try connection(for: sql.text).check(sql.text, pieces: sql.pieces)
   }
 
-  /// A String is no statement. Without this, swiftc says only that a String is no SQL, and `SQL(trusted:)` is the
-  /// nearest thing that builds.
   @available(
     *, unavailable,
     message:
@@ -325,18 +284,15 @@ public class SQLiteReadTx {
   public func prepare(_ sql: String) throws(SQLiteError) { fatalError("unavailable") }
 }
 
-/// A write's access to its transaction, given only to `write`'s body.
 public final class SQLiteWriteTx: SQLiteReadTx {
-  /// The first statement of the body that made a table, a view or a trigger in the temporary schema. The commit
-  /// refuses it as its `execute` did: a body that caught that refusal keeps nothing outside the file.
+  /// The commit refuses it too: a body that caught `execute`'s refusal keeps nothing outside the file.
   fileprivate var madeTemporary: String?
 
   fileprivate init(_ connection: Connection) {
     super.init(connection, readOnly: false)
   }
 
-  /// Runs one statement that returns no rows; the rows it changed itself (a trigger's and a cascade's not counted;
-  /// 0 for a statement that is no INSERT, UPDATE or DELETE).
+  /// The rows it changed itself: a trigger's and a cascade's not counted, 0 for no INSERT, UPDATE or DELETE.
   @discardableResult
   public func execute(_ sql: SQL) throws(SQLiteError) -> Int {
     let executed = try connection(for: sql.text).execute(
@@ -349,11 +305,7 @@ public final class SQLiteWriteTx: SQLiteReadTx {
     }
   }
 
-  /// Runs one INSERT of one row and returns the row's id: the statement, which begins with INSERT or REPLACE and
-  /// has no RETURNING, is given `RETURNING rowid`, so the id is the statement's own, never a trigger's or an earlier
-  /// insert's; an error's SQL shows it so. An INSERT that inserted no row (OR IGNORE, ON
-  /// CONFLICT DO NOTHING, a SELECT that gave none) is refused (`nothingInserted`) and one that inserted several
-  /// (`severalRows`): such a one is run with `row` or `rows` and a RETURNING of its own.
+  /// The id of the one row inserted, read with an added `RETURNING rowid`: the statement's own, never a trigger's.
   @discardableResult
   public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 {
     let opening = sql.pieces[0].drop(while: \.isWhitespace).prefix { $0.isLetter }.uppercased()

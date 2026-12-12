@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Says whether a SQLite newer than the one vendored (or than x.y.z) is out, and which vulnerabilities OSV knows for
-# it. OSV is asked by the commit of the tag version-<x.y.z> in SQLite's git mirror, whose affected ranges SQLite's
-# CVE records carry; nothing is sent but that public commit. Exit 0 when nothing is newer and none is known, 1
-# otherwise, 2 when a source could not be asked.
+# OSV is asked by the commit of the tag version-<x.y.z> in SQLite's git mirror: SQLite's CVE records carry affected
+# commit ranges. Exit 0 when nothing is newer and none is known, 1 otherwise, 2 when a source could not be asked.
 #   scripts/upstream-check.sh [x.y.z]
 set -uo pipefail
 cd "$(dirname "$0")/.."

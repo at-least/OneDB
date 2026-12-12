@@ -18,7 +18,6 @@ enum Verdict: Equatable {
   case deny(ParseRefusal?)
 }
 
-/// What one parse was denied for and whether its statement makes schema.
 private struct ParseReport {
   var refusal: ParseRefusal?
   var makesSchema = false
@@ -27,20 +26,16 @@ private struct ParseReport {
     switch verdict {
     case .allow, .deny(nil): break
     case .allowMakingSchema: makesSchema = true
-    // one kind in a parse: SQLite asks of transaction control only in BEGIN, COMMIT, ROLLBACK, SAVEPOINT and
-    // RELEASE, which ask of nothing else
+    // one refusal per parse: the statements SQLite asks of transaction control ask of nothing else
     case .deny(let denied?): refusal = denied
     }
   }
 }
 
 final class Authorizer {
-  /// How the next action SQLite asks of is judged. `Connection.parse` sets it for its parse, and `steppingOwn` for
-  /// the parses SQLite starts inside one of the package's own steps (the statements VACUUM runs, an ATTACH among
-  /// them). Between them it is a body's, for the parses SQLite starts inside a caller's step: a statement prepared
-  /// again after the schema changed, the PRAGMA behind a `pragma_table_info('t')` read.
+  /// `.body` between parses, for those SQLite starts inside a caller's step (a statement prepared again after a
+  /// schema change, the PRAGMA behind `pragma_table_info`); `steppingOwn` sets `.own` inside the package's own.
   fileprivate var mode = ParseMode.body
-  /// What the verdicts since `Connection.parse` last began one have come to.
   fileprivate var report = ParseReport()
 
   private static let temporarySchemaActions: Set<Int32> = [
@@ -55,9 +50,6 @@ final class Authorizer {
     "quick_check", "optimize", "incremental_vacuum",
   ]
 
-  /// Whether a parse in `mode` may go on to `action`, one of SQLite's authorizer codes. Of a PRAGMA `pragmaName` is
-  /// its name as written, `pragmaArgument` its argument and `schema` the schema written before its name, each nil
-  /// with none; of any other action all three are nil.
   static func verdict(
     action: Int32, pragmaName: String?, pragmaArgument: String?, schema: String?, mode: ParseMode
   ) -> Verdict {
@@ -90,7 +82,6 @@ private let authorize:
     UnsafePointer<CChar>?,
     UnsafePointer<CChar>?
   ) -> Int32 = { box, action, name, argument, schema, _ in
-    // never nil: `Connection.init` gives SQLite its authorizer with the callback
     guard let box else { return SQLITE_DENY }
     let authorizer = Unmanaged<Authorizer>.fromOpaque(box).takeUnretainedValue()
     // only a PRAGMA's strings are converted: every column read calls this
@@ -106,8 +97,7 @@ private let authorize:
     return SQLITE_OK
   }
 
-/// One SQLite connection and the statements it keeps prepared. Confined to one thread at a time: the opener's until
-/// its lane's thread starts, then that thread's alone.
+/// `@unchecked Sendable`: used by one thread at a time, the opener's until its lane's thread starts.
 final class Connection: @unchecked Sendable {
   private let handle: OpaquePointer
   private let authorizer = Authorizer()
@@ -115,8 +105,7 @@ final class Connection: @unchecked Sendable {
   static let keptLimit = 128
   private var kept: [String: (statement: OpaquePointer, used: UInt64, makesSchema: Bool)] = [:]
   private var used: UInt64 = 0
-  /// The package's own statements, kept prepared. Apart from `kept`: these were prepared with transaction control
-  /// allowed, and a body's `COMMIT` meets the authorizer, never one of these.
+  /// Apart from `kept`: prepared with transaction control allowed, which a body's `COMMIT` must never find.
   private var ownKept: [String: OpaquePointer] = [:]
   var keptCount: Int { kept.count }
   func keeps(_ sql: String) -> Bool { kept[sql] != nil }
@@ -178,7 +167,6 @@ final class Connection: @unchecked Sendable {
       }
       if !writer { try control("PRAGMA query_only = ON", during: .open) }
     } catch {
-      // with the statements it kept: a connection is not released while one of its statements lives
       close()
       // SQLite reads the file at its first statement: what that finds (no database, no permission) is the file's
       switch error {
@@ -214,8 +202,7 @@ final class Connection: @unchecked Sendable {
     return (made, makesSchema)
   }
 
-  /// Parses `sql` anew, against the schema as it stands, and refuses what its text alone shows; the caller owns the
-  /// statement.
+  /// The caller finalizes the statement.
   private func makeStatement(_ sql: String, pieces: [String]) throws(SQLiteError)
     -> (statement: OpaquePointer, makesSchema: Bool)
   {
@@ -234,12 +221,11 @@ final class Connection: @unchecked Sendable {
     return (made, makesSchema)
   }
 
-  /// Whether the text holds a parameter written by hand that takes a value's own. A `?1` takes the first value, and
-  /// a value's own name written again is that value's parameter: `made`'s parameters show neither, so the text is
-  /// parsed again with its values apart (`SQL.valuesApart`).
+  /// A hand-written `?1`, or a value's own name written again, is that value's parameter: `made` hides both, so the
+  /// text is parsed again with its values apart.
   private func writesAValuesParameterByHand(_ pieces: [String], in made: OpaquePointer) -> Bool {
     guard let apart = SQL.valuesApart(in: pieces) else { return false }
-    // the text is `made`'s own but for its parameters: it is judged as a body's again, and has nothing new to report
+    // `made`'s own text but for its parameters: its verdicts were reported by the first parse
     let (code, statement) = apart.text.withCString { text in
       let parsed = parse(text, as: .body)
       return (parsed.code, parsed.statement)
@@ -258,7 +244,7 @@ final class Connection: @unchecked Sendable {
     return made
   }
 
-  /// Readies `statement` for its next use: one not reset holds its connection's read of the file open.
+  /// A statement not reset holds its connection's read of the file open.
   private func rest(_ statement: OpaquePointer) {
     sqlite3_reset(statement)
     sqlite3_clear_bindings(statement)
@@ -276,7 +262,6 @@ final class Connection: @unchecked Sendable {
     return try steps(statement)
   }
 
-  /// A failure of the package's own statement names its step and no statement: the caller wrote none of it.
   private static func naming(_ step: SQLiteStep, in error: SQLiteError) -> SQLiteError {
     func own(_ cause: SQLiteFailure) -> SQLiteFailure {
       SQLiteFailure(
@@ -307,13 +292,10 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// Rebuilds the file, then copies the log into it as far as no read under way still needs it; whether that was all
-  /// of it.
   func vacuum() throws(SQLiteError) -> Bool {
     do throws(SQLiteError) {
       try runOwn("VACUUM")
-      // the rebuilt pages are in the log until a checkpoint. PASSIVE: any other kind waits, with every write queued
-      // behind it, for a read under way
+      // PASSIVE: any other kind waits, with every write queued behind it, for a read under way
       let answer = try answerOfOwn("PRAGMA wal_checkpoint(PASSIVE)")
       return answer[0] == "0" && answer[1] == answer[2]
     } catch {
@@ -321,8 +303,7 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// Steps the package's own statement to its end. Its failure holds `sql` as a caller's statement's would: one
-  /// that reaches a caller is given its step by `naming`, and a crash's words show the statement.
+  /// Its failure holds `sql`, for a crash's words; one that reaches a caller loses it in `naming`.
   private func runOwn(_ sql: String) throws(SQLiteError) {
     try steppingOwn(sql) { statement throws(SQLiteError) in
       var code = sqlite3_step(statement)
@@ -331,11 +312,10 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// The first row the package's own statement answers, each column as text; its failure as `runOwn`'s.
   private func answerOfOwn(_ sql: String) throws(SQLiteError) -> [String] {
     try steppingOwn(sql) { statement throws(SQLiteError) in
       let code = sqlite3_step(statement)
-      // SQLite's error is read only where SQLite failed: a PRAGMA that answers nothing is the package's mistake
+      // a PRAGMA that answers nothing is the package's mistake, not SQLite's failure
       guard code == SQLITE_ROW || code == SQLITE_DONE else { throw failure(code, for: sql) }
       guard code == SQLITE_ROW else { preconditionFailure("\(sql) gave no answer") }
       return (0..<sqlite3_column_count(statement)).map {
@@ -355,8 +335,8 @@ final class Connection: @unchecked Sendable {
     precondition(!isInTransaction, "SQLite kept a transaction open after ROLLBACK\(refusal)")
   }
 
-  /// Turns foreign key enforcement back on, and crashes where SQLite does not. A connection left without enforcement
-  /// would take every later write's broken reference in silence: that is no state to go on in.
+  /// Crashes where SQLite does not turn enforcement back on: the connection would take every later broken reference
+  /// in silence.
   func enforceForeignKeys() {
     let state: String
     do {
@@ -385,16 +365,11 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// What a statement `execute` ran did.
   enum Executed: Equatable {
-    /// The rows it changed itself.
     case changed(Int)
-    /// It made a table, a view or a trigger in the temporary schema, which no body may: the caller refuses it.
     case madeTemporary
   }
 
-  /// Runs one statement that returns no rows. `pieces` are the statement's text between its values, the whole
-  /// text for a statement with none.
   func execute(_ sql: String, binding binds: [(any SQLiteConvertible)?], pieces: [String])
     throws(SQLiteError) -> Executed
   {
@@ -463,8 +438,6 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// The first statement of `sql`, parsed as `mode`, and whether it makes schema; refused where the text holds none,
-  /// more than one, or what `mode` denies.
   private func prepare(_ sql: String, as mode: ParseMode) throws(SQLiteError)
     -> (statement: OpaquePointer, makesSchema: Bool)
   {
@@ -493,9 +466,6 @@ final class Connection: @unchecked Sendable {
     return try prepared.get()
   }
 
-  /// One parse by SQLite of the first statement in `text`, each action it asks of judged as `mode`: SQLite's code,
-  /// the statement (nil with a failure, and for a text that holds none), where the statement ended in `text`, and
-  /// what the verdicts came to. Every parse the package starts is this one.
   private func parse(_ text: UnsafePointer<CChar>, as mode: ParseMode)
     -> (code: Int32, statement: OpaquePointer?, tail: UnsafePointer<CChar>?, report: ParseReport)
   {
@@ -514,8 +484,6 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// Throws everything a call refuses before SQLite runs its statement, but what its values alone show (a NaN, a Date
-  /// outside its years).
   func check(_ sql: String, pieces: [String]) throws(SQLiteError) {
     // never a kept statement: SQLite parses one of those again only when it is stepped, so a column renamed since
     // would pass
