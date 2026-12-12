@@ -362,6 +362,31 @@ extension TransactionTests {
         return
       }
       #expect(left.map(\.rowID).sorted { ($0 ?? 0) < ($1 ?? 0) } == [10, 11])
+      #expect(refused?.description.contains("the list stops at") == false)
+    }
+  }
+
+  @Test func aRebuildThatLeavesMoreRowsThanAreListedSaysTheListStops() async throws {
+    try await withScratch { folder in
+      let db = try await family(folder)
+      try await db.write { tx in
+        for id in 11..<160 {
+          try tx.execute("INSERT INTO \"children\" (\"id\", \"parent\") VALUES (\(id), 1)")
+        }
+      }
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: false) }
+      }
+      guard case .foreignKeyViolations(let left) = refused else {
+        Issue.record(
+          "the rebuild that copies no parent threw \(String(describing: refused)), want .foreignKeyViolations"
+        )
+        return
+      }
+      #expect(left.count == 100)
+      #expect(
+        refused?.description.contains(
+          "; the list stops at 100 rows, and more may refer so; copy every row") == true)
     }
   }
 

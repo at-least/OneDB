@@ -21,6 +21,9 @@ public struct SQLiteForeignKeyViolation: Hashable, Sendable {
   public let rowID: Int64?
   /// The table it refers to.
   public let parent: String
+
+  /// The most rows `SQLiteError.foreignKeyViolations` lists.
+  static let listLimit = 100
 }
 
 /// Everything this package throws. A body's own errors pass through `read` and `write` as they are.
@@ -68,7 +71,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// SQLite rolled the transaction back by itself after an error the body caught (a full disk, an I/O error): its
   /// earlier statements are undone, and nothing more runs in it.
   case rolledBack(sql: String)
-  /// `writeWithoutForeignKeys`'s body left rows referring to rows that are not there; nothing was committed.
+  /// `writeWithoutForeignKeys`'s body left rows referring to rows that are not there; nothing was committed. The
+  /// first hundred are listed.
   case foreignKeyViolations([SQLiteForeignKeyViolation])
   /// The file could not be opened: SQLite's own answer (no folder, no permission, no database, a lock held past the
   /// busy timeout), or the package's, with code SQLITE_MISUSE (21) and its words in `message` (a path that names no
@@ -145,6 +149,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         + violations.map {
           "\(quoted($0.table)) rowid \($0.rowID.map(String.init) ?? "none") refers to \(quoted($0.parent))"
         }.joined(separator: "; ")
+        + (violations.count == SQLiteForeignKeyViolation.listLimit
+          ? "; the list stops at \(SQLiteForeignKeyViolation.listLimit) rows, and more may refer so"
+          : "")
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
     case .cannotOpen(let path, let failure):
       switch failure.code {

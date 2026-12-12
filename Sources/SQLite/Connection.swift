@@ -111,7 +111,6 @@ final class Connection: @unchecked Sendable {
 
   static let keptLimit = 128
   private static let sqliteHighestParameterNumber = 32766
-  private static let violationLimit = 100
   private var kept: [String: (statement: OpaquePointer, used: UInt64, makesSchema: Bool)] = [:]
   private var used: UInt64 = 0
   /// Apart from `kept`: these were prepared with transaction control allowed, and a body's `COMMIT` meets the
@@ -323,7 +322,7 @@ final class Connection: @unchecked Sendable {
 
   func foreignKeyViolations() throws(SQLiteError) -> [SQLiteForeignKeyViolation] {
     let sql =
-      "SELECT \"table\", \"rowid\", \"parent\" FROM pragma_foreign_key_check LIMIT \(Self.violationLimit)"
+      "SELECT \"table\", \"rowid\", \"parent\" FROM pragma_foreign_key_check LIMIT \(SQLiteForeignKeyViolation.listLimit)"
     do throws(SQLiteError) {
       return try rows(sql, binding: [], readOnly: false, atMostOne: false).map {
         row throws(SQLiteError) in
