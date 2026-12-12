@@ -52,6 +52,8 @@ grep -Eo "Test run with [0-9]+ tests? in [0-9]+ suites? passed" "$logs/test.log"
 run upstream 5m bash -c 'scripts/upstream-check.sh 3.43.0 | tee "$0"; status=${PIPESTATUS[0]}
   echo "upstream-check exit $status (wanted 1, with CVE-2023-7104 among what OSV knows)"
   [ "$status" -eq 1 ] && grep -q "affecting this commit: .*CVE-2023-7104" "$0"' "$logs/upstream.out"
+# said, never judged: a release newer than the one carried would fail every change, whatever it touched
+scripts/upstream-check.sh | sed 's/^/upstream: /' || true
 cp "$(git rev-parse --git-dir)/index" "$logs/index"
 tree=$(GIT_INDEX_FILE=$logs/index git add -A && GIT_INDEX_FILE=$logs/index git write-tree)
 echo "gate: ok in $((SECONDS - began))s, tree $tree on $(hostname -s)"

@@ -29,7 +29,9 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     self.text = text
   }
 
-  static func parameter(_ number: Int) -> String { ":value\(number)" }
+  static let parameterPrefix = ":value"
+  static func parameter(_ number: Int) -> String { "\(parameterPrefix)\(number)" }
+  static let listOpening = "SELECT \"value\" FROM json_each("
 
   enum ParameterFault: Equatable {
     case valueNotAParameter(valueNumber: Int)
@@ -102,7 +104,7 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     @available(
       *, unavailable,
       message:
-        "a value interpolated into SQL is bound as Int64, Int, Double, Bool, String, Data, Date or SQLiteValue (or an Optional of one), or is a list [Int64] or [String]: convert this value to one of them (an enum's or an id's rawValue, Int64(x), String(x), a list of another element as ids.map(Int64.init) or ids.map(\\.uuidString)), or write \\(identifier:) for a name, \\(sql:) for a part of a statement, \\(literal:) for an integer where SQLite takes no parameter"
+        "a value interpolated into SQL is bound as Int64, Int, Double, Bool, String, Data, Date or SQLiteValue (or an Optional of one), or is a list [Int64], [Int] or [String]: convert this value to one of them (an enum's or an id's rawValue, Int64(x), String(x), a list of another element as ids.map(\\.rawValue) or ids.map(\\.uuidString)), or write \\(identifier:) for a name, \\(sql:) for a part of a statement, \\(literal:) for an integer where SQLite takes no parameter"
     )
     public mutating func appendInterpolation<T>(_ value: T) {}
 
@@ -114,13 +116,17 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       appendList("[" + values.map { String($0) }.joined(separator: ",") + "]")
     }
 
+    public mutating func appendInterpolation(_ values: [Int]) {
+      appendList("[" + values.map { String($0) }.joined(separator: ",") + "]")
+    }
+
     /// A list of strings, for `IN (\(names))`: as the list of integers.
     public mutating func appendInterpolation(_ values: [String]) {
       appendList("[" + values.map(jsonString).joined(separator: ",") + "]")
     }
 
     private mutating func appendList(_ json: String) {
-      write("SELECT \"value\" FROM json_each(")
+      write(SQL.listOpening)
       bind(json)
       write(")")
     }
@@ -138,10 +144,23 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       binds += sql.binds
     }
 
+    /// A String is no part of a statement. Without this, swiftc says only that a String is no SQL, and
+    /// `SQL(trusted:)` is the nearest thing that builds.
+    @available(
+      *, unavailable,
+      message:
+        "\\(sql:) takes a SQL value, not a String: declare the part as `let part: SQL = \"…\"`, each value written in it as \\(value), and write a table's or column's name as \\(identifier:)"
+    )
+    public mutating func appendInterpolation(sql: String) {}
+
     /// An integer where SQLite takes no parameter (`PRAGMA user_version = \(literal: 3)`, a DEFAULT in a CREATE
     /// TABLE): its digits, a negative one after a blank so that a minus before it does not begin a comment.
     public mutating func appendInterpolation(literal: Int64) {
       write(literal < 0 ? " \(literal)" : "\(literal)")
+    }
+
+    public mutating func appendInterpolation(literal: Int) {
+      appendInterpolation(literal: Int64(literal))
     }
   }
 }

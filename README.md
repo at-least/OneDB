@@ -50,7 +50,12 @@ let names: [String] = try await db.read { tx in
   started runs to its end, and its transaction commits or rolls back as it would have.
 - Every connection has a thread of its own, so a slow statement never holds one of Swift's cooperative threads.
 - A list interpolated for `IN (\(ids))` is one parameter whatever its length. Its values are compared as they are:
-  give a TEXT column a `[String]` and an INTEGER column an `[Int64]`.
+  give a TEXT column a `[String]` and an INTEGER column an `[Int64]` or `[Int]`.
+- Where SQLite takes no parameter: `\(identifier: name)` writes a table's or column's name, quoted;
+  `\(literal: 3)` writes an integer (`PRAGMA user_version = \(literal: 3)`); `\(sql: part)` joins a part kept as a
+  `SQL` value, its values with it.
+- A column is read into the type the place asks for, so the place states one: `let n: Int64 = try row["n"]`, or
+  `try row["n"] as Int64`.
 - A statement stays prepared after its call and is found again by its text, up to 128 on each connection, the one
   used longest ago dropped first: a loop of one INSERT parses it once.
 - A `Date` is stored as the text `YYYY-MM-DD HH:MM:SS.SSS` in UTC, to the millisecond: it sorts as text and reads
@@ -74,10 +79,10 @@ The compiler refuses:
 
 - an `await` inside a write or a read (the body is synchronous), and so a write or a read nested in another;
 - the transaction value leaving its body: captured by a `Task`, kept in a variable outside, or returned;
-- a `String` given where SQL is asked: a statement is a `SQL` value, made from a string literal (kept in a constant
-  as `let q: SQL = "…"`);
+- a `String` given where SQL is asked, as a statement or as a part joined with `\(sql:)`: a statement is a `SQL`
+  value, made from a string literal (kept in a constant as `let q: SQL = "…"`);
 - a value of a type outside the closed set (Int64, Int, Double, Bool, String, Data, Date, SQLiteValue, an Optional of
-  one) interpolated into SQL or read from a row, a list `[Int64]` or `[String]` being interpolated too: the set has
+  one) interpolated into SQL or read from a row, a list `[Int64]`, `[Int]` or `[String]` being interpolated too: the set has
   no way in for a type of your own, which goes through its `rawValue`;
 - `execute` inside a read;
 - `insert`: an inserted row's id is read with `RETURNING`.
@@ -88,17 +93,26 @@ A value interpolated into a `SQL` literal becomes a parameter, never text, so no
 is. This holds for what is written by accident: `SQL(trusted:)` takes a `String` the program built itself, and is the
 one place to look when asking where SQL could come from outside a literal.
 
-At run time, before SQLite runs anything, a call is refused when it holds no statement or more than one, when it
-would begin or end a transaction or change its connection (a `PRAGMA` that sets, `ATTACH`, a temporary table, view
-or trigger), when a read's statement would write, when `execute` is given a statement that returns rows or `rows` one
-that returns none, when a value was interpolated where SQLite takes no parameter (inside quotes, or in a name's
-place), when the statement has a parameter written by hand (`?`, `?1`, `:name`: its parameters are the values
-interpolated and no others), and when its text holds a NUL, an interpolated `Double` is NaN or an interpolated
-`Date` lies outside the years 1601 to 9999. After the statement ran, a call is refused when `row` finds a second
-row, when a table, view or trigger written `temp.name` turned out temporary (its write commits nothing), when a
-column read is no column of the result or the name of several, or does not hold the type asked for (the error names
-the column and the SQL), and when a TEXT value is not UTF-8 (its bytes are read as `Data` through
-`CAST(… AS BLOB)`).
+At run time, before SQLite runs anything, a call is refused when
+
+- it holds no statement, or more than one;
+- it would begin or end a transaction, or change its connection (a `PRAGMA` that sets, `ATTACH`, a temporary table,
+  view or trigger);
+- a read's statement would write;
+- `execute` is given a statement that returns rows, or `rows` one that returns none;
+- a value was interpolated where SQLite takes no parameter (inside quotes, or in a name's place);
+- the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values interpolated and
+  no others;
+- its text holds a NUL, an interpolated `Double` is NaN, or an interpolated `Date` lies outside the years 1601 to
+  9999.
+
+After the statement ran, a call is refused when
+
+- `row` finds a second row;
+- a table, view or trigger written `temp.name` turned out temporary (its write commits nothing);
+- a column read is no column of the result or the name of several, or does not hold the type asked for (the error
+  names the column and the SQL);
+- a TEXT value is not UTF-8 (its bytes are read as `Data` through `CAST(… AS BLOB)`).
 
 ## Update SQLite
 

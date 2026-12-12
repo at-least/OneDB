@@ -309,4 +309,53 @@ extension SQLTests {
       }
     }
   }
+
+  @Test func aListOfIntAndALiteralIntAreTakenAsTheirInt64Forms() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let ids: [Int] = [3, 1, 99]
+      let limit: Int = 1
+      let found: [Int64] = try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")
+        return try tx.rows(
+          "SELECT \"x\" FROM \"t\" WHERE \"x\" IN (\(ids)) ORDER BY \"x\" DESC LIMIT \(literal: limit)"
+        ).map { try $0["x"] }
+      }
+      #expect(found == [3])
+    }
+  }
+
+  @Test func aListWrittenOutsideParenthesesIsToldToStandInThem() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let ids: [Int64] = [1, 2]
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.read { tx in try tx.rows("SELECT \"x\" FROM \"t\" WHERE \"x\" IN \(ids)") }
+      }
+      let words = refused?.description ?? ""
+      #expect(
+        words.hasSuffix(
+          "; if a list stands there, write it inside parentheses, as in IN (\\(ids))"),
+        "the refusal of a bare list says: \(words)")
+    }
+  }
+
+  @Test func aValueWhereAColumnsNameIsWantedIsToldToWriteAnIdentifier() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let column = "x"
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in
+          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+          let x: Int64? = try tx.row("SELECT \(column) FROM \"t\"")?["x"]
+          return x
+        }
+      }
+      let words = refused?.description ?? ""
+      #expect(
+        words.hasSuffix(
+          "a value stands where a column's name is wanted, so write the name as \\(identifier:)"),
+        "the refusal of a value read as a column says: \(words)")
+    }
+  }
 }

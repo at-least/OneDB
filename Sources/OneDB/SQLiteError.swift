@@ -41,7 +41,8 @@ public struct SQLiteFailure: Hashable, Sendable {
   public let extendedCode: Int32
   /// sqlite3_errmsg's words; the package's own for the step `openCheck`.
   public let message: String
-  /// The caller's statement as written, for the step `statement`; empty for every other step, whose statements are
+  /// The caller's statement, each interpolated value shown as `:value1`, `:value2`, … in order, for the step
+  /// `statement`; empty for every other step, whose statements are
   /// the package's own.
   public let sql: String
   /// What was running.
@@ -137,6 +138,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           || failure.message == "parameters are not allowed in views"
           ? "; the body of a trigger or a view takes no value: write an integer there as \\(literal:), any other in the SQL itself"
           : "")
+        + (failure.message.hasPrefix("near \"SELECT\"") && failure.sql.contains(SQL.listOpening)
+          ? "; if a list stands there, write it inside parentheses, as in IN (\\(ids))" : "")
         + (failure.message.hasPrefix("cannot VACUUM") ? "; call db.vacuum() outside any write" : "")
         + (failure.code == 6
           ? "; this statement cannot run inside a transaction, which every body is" : "")
@@ -166,7 +169,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .severalRows(let sql):
       "\(quoted(sql)) returned more than one row to tx.row: make it select one (a key, or ORDER BY … LIMIT 1), or read tx.rows"
     case .noSuchColumn(let column, let sql, let columns):
-      "no column \(quoted(column)) in the rows of \(quoted(sql)); its columns are \(columns.map(quoted).joined(separator: ", ")): name it with AS"
+      "no column \(quoted(column)) in the rows of \(quoted(sql)); its columns are \(columns.map(quoted).joined(separator: ", ")): "
+        + (columns.contains { $0.hasPrefix(SQL.parameterPrefix) }
+          ? "a value stands where a column's name is wanted, so write the name as \\(identifier:)"
+          : "name it with AS")
     case .ambiguousColumn(let column, let sql):
       "column \(quoted(column)) appears more than once in the rows of \(quoted(sql)): give each its own name with AS"
     case .mismatch(let column, let sql, let wanted, let found):

@@ -62,7 +62,7 @@ private final class Anchor {}
     // longer than `patience`: seventeen compilers start side by side
     guard exited.wait(timeout: .now() + .seconds(180)) == .success else {
       process.terminate()
-      throw NeverHappened()
+      throw NeverHappened()  // names this line
     }
     return Compiled(
       exit: process.terminationStatus, diagnostics: try String(contentsOf: log, encoding: .utf8))
@@ -139,6 +139,14 @@ private final class Anchor {}
         "convert this value to one of them (an enum's or an id's rawValue"
       ),
       (
+        "a String given as a part of a statement",
+        """
+        let part = "x = " + String(1)
+        _ = try await db.read { tx in try tx.rows("SELECT 1 AS x WHERE \\(sql: part)") }
+        """,
+        "\\(sql:) takes a SQL value, not a String: declare the part as `let part: SQL"
+      ),
+      (
         "an execute in a read",
         "_ = try await db.read { tx in try tx.execute(\"DELETE FROM t\") }",
         "'SQLiteReadTx' has no member 'execute'"
@@ -185,6 +193,9 @@ private final class Anchor {}
           let kept: SQL = "SELECT 1 AS x"
           let value: SQLiteValue = try await db.read { tx in try tx.rows(kept)[0]["x"] }
           _ = try await db.writeWithoutForeignKeys { tx in try tx.row("SELECT \\(value) AS x") }
+          let part: SQL = "x = \\(1)"
+          let version = 3
+          _ = try await db.read { tx in try tx.rows("SELECT 1 AS x WHERE \\(sql: part) LIMIT \\(literal: version)") }
           """, in: folder)
         #expect(control.exit == 0, "the control did not build: \(control.diagnostics)")
       }

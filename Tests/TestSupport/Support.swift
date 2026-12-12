@@ -29,8 +29,12 @@ public func count(_ db: SQLiteDatabase) async throws -> Int64 {
 /// The longest a test waits for anything; past it the wait throws `NeverHappened`.
 public let patience = DispatchTimeInterval.seconds(20)
 
-public func waitFor(_ semaphore: DispatchSemaphore) throws {
-  if semaphore.wait(timeout: .now() + patience) != .success { throw NeverHappened() }
+public func waitFor(
+  _ semaphore: DispatchSemaphore, file: String = #fileID, line: Int = #line
+) throws {
+  if semaphore.wait(timeout: .now() + patience) != .success {
+    throw NeverHappened(file: file, line: line)
+  }
 }
 
 public final class Latch: Sendable {
@@ -39,43 +43,59 @@ public final class Latch: Sendable {
 
   public init() {}
 
-  public func hold() throws {
+  public func hold(file: String = #fileID, line: Int = #line) throws {
     entered.signal()
-    try waitFor(released)
+    try waitFor(released, file: file, line: line)
   }
 
-  public func waitEntered() async throws { try await offPool(entered) }
+  public func waitEntered(file: String = #fileID, line: Int = #line) async throws {
+    try await offPool(entered, file: file, line: line)
+  }
 
   public func release() { released.signal() }
 }
 
-public struct NeverHappened: Error {
-  public init() {}
+/// The wait that ran out, by where its test wrote it: a test's thrown error is reported with no line of its own.
+public struct NeverHappened: Error, CustomStringConvertible {
+  public let file: String
+  public let line: Int
+  public init(file: String = #fileID, line: Int = #line) {
+    self.file = file
+    self.line = line
+  }
+  public var description: String { "the wait at \(file):\(line) ran out of patience" }
 }
 
-public func until(_ happened: () -> Bool) async throws {
+public func until(_ happened: () -> Bool, file: String = #fileID, line: Int = #line) async throws {
   let deadline = DispatchTime.now() + patience
   while !happened() {
-    if DispatchTime.now() > deadline { throw NeverHappened() }
+    if DispatchTime.now() > deadline { throw NeverHappened(file: file, line: line) }
     await Task.yield()
   }
 }
 
 /// Runs `step` again and again until `happened` answers true after one; throws when `patience` ran out.
-public func until(_ happened: () -> Bool, after step: () async throws -> Void) async throws {
+public func until(
+  _ happened: () -> Bool, after step: () async throws -> Void, file: String = #fileID,
+  line: Int = #line
+) async throws {
   let deadline = DispatchTime.now() + patience
   while true {
     try await step()
     if happened() { return }
-    if DispatchTime.now() > deadline { throw NeverHappened() }
+    if DispatchTime.now() > deadline { throw NeverHappened(file: file, line: line) }
     await Task.yield()
   }
 }
 
-public func offPool(_ semaphore: DispatchSemaphore) async throws {
+public func offPool(
+  _ semaphore: DispatchSemaphore, file: String = #fileID, line: Int = #line
+) async throws {
   try await withCheckedThrowingContinuation {
     (continuation: CheckedContinuation<Void, any Error>) in
-    DispatchQueue.global().async { continuation.resume(with: Result { try waitFor(semaphore) }) }
+    DispatchQueue.global().async {
+      continuation.resume(with: Result { try waitFor(semaphore, file: file, line: line) })
+    }
   }
 }
 
