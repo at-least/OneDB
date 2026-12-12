@@ -1,4 +1,3 @@
-// Values in and out: GRDB's date form both ways, typed reads that refuse what does not fit, binds of every kind.
 import Foundation
 import SQLite
 import TestSupport
@@ -97,7 +96,6 @@ import Testing
 }
 
 extension ValueTests {
-  /// Each text has the stored form's length and separators, or nearly, and names no instant of it.
   @Test(arguments: [
     "2026-00-11 14:40:00.123", "2026-12-00 14:40:00.123", "2026-11-31 14:40:00.123",
     "1900-02-29 14:40:00.123", "2026-12-11 24:00:00.000", "2026-12-11 14:60:00.123",

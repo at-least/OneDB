@@ -1,13 +1,9 @@
-// Behaviors a caller sees that the unit tests held through an internal alone: each here goes in and out through the
-// public API, so a change of the design behind it leaves the test standing.
 import Foundation
 import SQLite
 import TestSupport
 import Testing
 
 extension ValueTests {
-  /// The stored form is what another program reading the file sees: text, to the millisecond, UTC, a space between
-  /// the day and the time.
   @Test func aDateIsStoredAsTextToTheMillisecondAndReadsBackAsThatInstant() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -37,8 +33,6 @@ extension ValueTests {
     }
   }
 
-  /// A file GRDB wrote and a file this package wrote hold the same text for an instant, and each reads the other's
-  /// back to the same bits.
   @Test func everyGoldenInstantIsStoredAndReadBackAsGRDBDoes() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -122,12 +116,10 @@ extension StatementTests {
       await #expect(throws: SQLiteError.connectionSetting(sql: setting)) {
         try await db.write { tx in try tx.execute(SQL(trusted: setting)) }
       }
-      // behind another statement it is parsed too, and may not act there
       let behind = "SELECT 1 AS \"x\"; " + setting
       await #expect(throws: SQLiteError.severalStatements(sql: behind)) {
         _ = try await db.write { tx in try tx.rows(SQL(trusted: behind)) }
       }
-      // what it would have changed is as it was, for the writer's next body
       let after = try await db.write { tx in
         let keys: Int64? = try tx.row("PRAGMA foreign_keys")?["foreign_keys"]
         let locking: String? = try tx.row("PRAGMA locking_mode")?["locking_mode"]
@@ -162,7 +154,6 @@ extension StatementTests {
 }
 
 extension SQLTests {
-  /// Past half of the parameters SQLite numbers, a `?1` by hand would take the first value in silence.
   @Test func aParameterByHandIsRefusedAmongMoreValuesThanHalfOfSQLitesLimit() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -180,7 +171,6 @@ extension SQLTests {
 }
 
 extension FileTests {
-  /// SQLite would open it for reading and refuse only the first write.
   @Test func aFileThisProcessMayNotWriteIsRefusedWhenOpened() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "kept.db").path
@@ -226,7 +216,6 @@ extension FileTests {
 }
 
 extension FileTests {
-  /// Every connection's file is closed once the database is let go, the statements each kept with it.
   @Test func aDatabaseLetGoHoldsNoFileOpen() async throws {
     try await withScratch { folder in
       do {
@@ -241,8 +230,6 @@ extension FileTests {
 }
 
 extension StatementTests {
-  /// A `row` refused at its second row leaves its statement after the first: the next run of the same text starts
-  /// over, with the values of its own call.
   @Test func aStatementLeftAfterItsFirstRowRunsAgainFromItsStartWithItsNewValues() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -262,7 +249,6 @@ extension StatementTests {
 }
 
 extension TransactionTests {
-  /// Each of two reads waits inside its body for the other to enter.
   @Test func readsRunSideBySide() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -282,7 +268,6 @@ extension TransactionTests {
 }
 
 extension StatementTests {
-  /// A reader connection judges its statements as the writer does.
   @Test(arguments: ["PRAGMA query_only = OFF", "PRAGMA foreign_keys = OFF"])
   func aReadsStatementThatWouldChangeItsConnectionIsRefused(_ setting: String) async throws {
     try await withScratch { folder in

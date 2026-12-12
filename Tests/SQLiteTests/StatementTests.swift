@@ -1,5 +1,3 @@
-// What needs an internal to be seen: another database's lock met within a short wait, the statements a connection
-// keeps, and the reader count of the public initializer.
 import Foundation
 import TestSupport
 import Testing
@@ -7,8 +5,6 @@ import Testing
 @testable import SQLite
 
 @Suite(.timeLimit(.minutes(1))) struct StatementTests {
-  /// Another database on the file holds the write lock past this one's busy timeout. In the caller's words: it
-  /// wrote a write, never BEGIN IMMEDIATE.
   @Test func aWriteBehindAnotherDatabasesLockIsBusyAndToldItCouldNotStart() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -73,19 +69,16 @@ import Testing
         _ = try connection.execute(again, binding: [])
       }
       #expect(connection.keptCount == Connection.keptLimit)
-      // two more: the CREATE goes, then the first INSERT
       _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (-1)", binding: [])
       _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (-2)", binding: [])
       #expect(connection.keptCount == Connection.keptLimit)
       #expect(connection.keeps(again))
       #expect(!connection.keeps(first))
-      // dropped, and prepared again like any other
       #expect(try connection.execute(first, binding: []) == 1)
       #expect(connection.keptCount == Connection.keptLimit)
     }
   }
 
-  /// Four reads hold a reader each; the fifth waits for one.
   @Test func theOpeningCallersUseHasFourReaders() async throws {
     try await withScratch { folder in
       let db = try SQLiteDatabase(path: folder.appending(path: "test.db").path)

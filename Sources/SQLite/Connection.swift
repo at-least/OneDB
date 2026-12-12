@@ -1,43 +1,27 @@
-// One sqlite3 handle: opened, configured, and used by one thread at a time (its lane's, after the opener's). A
-// statement stays prepared after its call, found again by its text, up to `Connection.keptLimit` of them, the one
-// used longest ago dropped first: a statement run many times is parsed once, and what is kept cannot grow with the
-// number of distinct texts a program runs.
 import CSQLite
 import Foundation
 
-/// Whose statement SQLite is parsing, which decides what the statement may do.
 enum ParseMode {
-  /// A body's: no transaction control, no connection setting.
   case body
-  /// The package's own (BEGIN, COMMIT, ROLLBACK, its PRAGMAs, VACUUM): everything.
   case own
-  /// What follows a call's first statement: nothing of it may act, since the call is refused.
   case tail
 }
 
-/// Why a parse was refused.
 enum ParseRefusal: Equatable {
   case transactionControl
   case connectionSetting
 }
 
-/// The authorizer's answer to one thing a statement being parsed would do.
 enum Verdict: Equatable {
   case allow
-  /// Allowed: the statement makes a table, an index, a trigger or a view.
   case allowMakingSchema
-  /// Allowed: the statement gives `PRAGMA defer_foreign_keys` an argument.
   case allowSettingDeferral
-  /// Denied; nil where the refusal has no kind of its own (what follows a call's first statement).
   case deny(ParseRefusal?)
 }
 
-/// What one parse of a statement saw: `prepare` empties it before the parse and returns it after.
 struct ParseReport {
   var refusal: ParseRefusal?
-  /// The statement makes a table, an index, a trigger or a view.
   var makesSchema = false
-  /// The statement gave `PRAGMA defer_foreign_keys` an argument.
   var setsDeferral = false
 
   mutating func note(_ verdict: Verdict) {
@@ -45,27 +29,16 @@ struct ParseReport {
     case .allow, .deny(nil): break
     case .allowMakingSchema: makesSchema = true
     case .allowSettingDeferral: setsDeferral = true
-    // the error names transaction control before a connection setting, where a parse was denied both
     case .deny(let denied?): if refusal != .transactionControl { refusal = denied }
     }
   }
 }
 
-/// What SQLite's authorizer callback is given: the one way from the parser to the package. Lets transaction control
-/// and connection settings through only while the package itself runs them; a body's BEGIN, COMMIT, ROLLBACK,
-/// SAVEPOINT or RELEASE, its PRAGMA that sets, its ATTACH and DETACH, and its temporary tables, views, indexes and
-/// triggers (which stay on the one connection, and stand before the file's own of the same name) are denied at
-/// prepare, before anything runs (SQLite sets a flag PRAGMA while it parses, so a later refusal would come too late).
 final class Authorizer {
-  /// The parse `prepare` has under way: whose statement it is, and what the parse saw so far. Nil outside
-  /// `prepare`, which alone writes and reads it.
   fileprivate var parse: (mode: ParseMode, report: ParseReport)?
-  /// Whose statement is being stepped: the rules for a parse SQLite starts with no `prepare` of the package's. That
-  /// is a statement prepared again at its step after the schema changed (a kept one of a body's, or the package's
-  /// COMMIT), the statements VACUUM runs inside its step (an ATTACH among them), the PRAGMA behind a
-  /// `pragma_table_info('t')` read, and the second parse of the check for a parameter written by hand. Such a parse
-  /// is answered and nothing of it is noted: the text is one already parsed under the same rules, or holds nothing
-  /// to note (a table-valued PRAGMA takes no argument that sets).
+  /// The rules for a parse SQLite starts outside `prepare`: a statement prepared again at its step after the schema
+  /// changed, the statements VACUUM runs inside its step (an ATTACH among them), the PRAGMA behind a
+  /// `pragma_table_info('t')` read, and `writesAParameterByHand`'s parse.
   fileprivate var stepping = ParseMode.body
 
   private static let temporarySchemaActions: Set<Int32> = [
@@ -74,16 +47,14 @@ final class Authorizer {
     SQLITE_DROP_TEMP_TRIGGER, SQLITE_DROP_TEMP_VIEW,
   ]
 
-  /// The PRAGMAs a body may give an argument: the two it sets, and those whose argument names what to read or do.
   private static let pragmasWithArgument: Set<String> = [
     "user_version", "defer_foreign_keys", "table_info", "table_xinfo", "table_list", "index_list",
     "index_info", "index_xinfo", "foreign_key_list", "foreign_key_check", "integrity_check",
     "quick_check", "optimize", "incremental_vacuum",
   ]
 
-  /// The answer to one call of SQLite's authorizer, from its values alone. Of a PRAGMA (the one action whose
-  /// strings are read) `first` is its name as written, `second` its argument (nil with none) and `schema` the
-  /// schema written before its name (nil with none).
+  /// Of a PRAGMA `first` is its name as written, `second` its argument and `schema` the schema written before its
+  /// name, each nil with none; of any other action all three are nil.
   static func verdict(
     action: Int32, first: String?, second: String?, schema: String?, mode: ParseMode
   ) -> Verdict {
@@ -94,7 +65,6 @@ final class Authorizer {
     {
       return .allowMakingSchema
     }
-    // every column read comes through here: the few actions in question are told apart first
     let control = action == SQLITE_TRANSACTION || action == SQLITE_SAVEPOINT
     let setting =
       action == SQLITE_ATTACH || action == SQLITE_DETACH || temporarySchemaActions.contains(action)
@@ -121,7 +91,7 @@ private let authorize:
   ) -> Int32 = { box, action, name, argument, schema, _ in
     guard let box else { return SQLITE_OK }
     let authorizer = Unmanaged<Authorizer>.fromOpaque(box).takeUnretainedValue()
-    // only a PRAGMA's strings are asked for, and every column read comes through here
+    // only a PRAGMA's strings are converted: every column read calls this
     let isPragma = action == SQLITE_PRAGMA
     let verdict = Authorizer.verdict(
       action: action,
@@ -139,18 +109,17 @@ final class Connection: @unchecked Sendable {
   private let handle: OpaquePointer
   private let authorizer = Authorizer()
 
-  /// How many of a body's statements stay prepared.
   static let keptLimit = 128
-  /// A body's statements by their text, each with the count `used` stood at when it last ran.
+  private static let sqliteHighestParameterNumber = 32766
+  private static let violationLimit = 100
   private var kept: [String: (statement: OpaquePointer, used: UInt64, makesSchema: Bool)] = [:]
   private var used: UInt64 = 0
-  /// The package's own (BEGIN, COMMIT, ROLLBACK, its PRAGMAs): apart, since they were prepared with transaction
-  /// control allowed, and a body's `COMMIT` must meet the authorizer, not one of these.
+  /// Apart from `kept`: these were prepared with transaction control allowed, and a body's `COMMIT` meets the
+  /// authorizer, never one of these.
   private var ownKept: [String: OpaquePointer] = [:]
   var keptCount: Int { kept.count }
   func keeps(_ sql: String) -> Bool { kept[sql] != nil }
 
-  /// The package's own refusal to open `path`, before or beside SQLite's: SQLITE_MISUSE, the words its fix.
   private static func refusedToOpen(_ path: String, saying words: String) -> SQLiteError {
     .cannotOpen(
       path: path,
@@ -219,7 +188,6 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// Drops a body's kept statements: each is parsed again at its next call.
   func forgetKept() {
     for entry in kept.values { sqlite3_finalize(entry.statement) }
     kept = [:]
@@ -232,9 +200,6 @@ final class Connection: @unchecked Sendable {
     sqlite3_close_v2(handle)
   }
 
-  /// The prepared statement of a body's `sql`: the one kept, or a new one, kept in place of the one used longest ago;
-  /// with it, whether it makes a table, an index, a trigger or a view. A parse that set deferral is noted in the
-  /// write's `notes`.
   private func statement(for sql: String, pieces: [String], notes: WriteNotes?) throws(SQLiteError)
     -> (statement: OpaquePointer, makesSchema: Bool)
   {
@@ -259,17 +224,14 @@ final class Connection: @unchecked Sendable {
     return (made, parsed.report.makesSchema)
   }
 
-  /// The statement holds a parameter that stands for an interpolated value without being it, which its parameters
-  /// alone do not show: a `?` with a value's number (`?1`), which SQLite gives that value, or a value's own name
-  /// written a second time. Asked once for a text, of the text as it was written between its values: prepared with
-  /// each value under a number above all of theirs, a parameter with one of their numbers or names was written by
-  /// hand. A quoted string or a comment that holds such a name is no parameter, and is left alone.
+  /// A `?1` takes the first value, and a value's own name written again is that value's parameter: `made`'s
+  /// parameters show neither, so the text is parsed again with each value under a number above all of theirs.
   private func writesAParameterByHand(_ pieces: [String], in made: OpaquePointer) -> Bool {
     let valueCount = pieces.count - 1
     guard valueCount > 0 else { return false }
-    // SQLite numbers parameters up to 32766: past half of that the values cannot be moved above themselves, and
-    // NULL stands in each one's place, so that any parameter left in the text was written by hand
-    let movable = valueCount * 2 <= 32766
+    // past half of SQLite's parameter numbers the values cannot be moved above themselves: NULL stands in each
+    // one's place, so that any parameter left in the text was written by hand
+    let movable = valueCount * 2 <= Self.sqliteHighestParameterNumber
     var apart = pieces[0]
     for (n, piece) in pieces.dropFirst().enumerated() {
       apart += (movable ? " ?\(valueCount + n + 1) " : " NULL ") + piece
@@ -300,8 +262,7 @@ final class Connection: @unchecked Sendable {
     return made
   }
 
-  /// Ends a statement's run and leaves it ready for its next: a statement not reset keeps its place among its rows,
-  /// and holds its connection's read of the file open.
+  /// A statement not reset holds its connection's read of the file open.
   private func rest(_ statement: OpaquePointer) {
     sqlite3_reset(statement)
     sqlite3_clear_bindings(statement)
@@ -309,9 +270,6 @@ final class Connection: @unchecked Sendable {
 
   var inTransaction: Bool { sqlite3_get_autocommit(handle) == 0 }
 
-  /// Gives `steps` the package's own statement of `sql` to step, every parse SQLite starts meanwhile answered as the
-  /// package's own (a statement prepared again after the schema changed, VACUUM's own statements), and leaves the
-  /// statement ready for its next run.
   private func steppingOwn<T>(
     _ sql: String, _ steps: (OpaquePointer) throws(SQLiteError) -> T
   ) throws(SQLiteError) -> T {
@@ -322,7 +280,6 @@ final class Connection: @unchecked Sendable {
     return try steps(statement)
   }
 
-  /// Runs the package's own statement (BEGIN, COMMIT, ROLLBACK, a PRAGMA with no answer read).
   func control(_ sql: String) throws(SQLiteError) {
     try steppingOwn(sql) { statement throws(SQLiteError) in
       var code = sqlite3_step(statement)
@@ -331,7 +288,6 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// A PRAGMA's one TEXT answer.
   func pragma(_ sql: String) throws(SQLiteError) -> String {
     try steppingOwn(sql) { statement throws(SQLiteError) in
       let code = sqlite3_step(statement)
@@ -344,8 +300,6 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// Rolls back the open transaction, if SQLite has not already: what ends a body that threw, before its caller hears
-  /// of it, so no connection goes back to its lane inside a transaction.
   func rollbackIfOpen() {
     guard inTransaction else { return }
     // a ROLLBACK's own failure still ends the transaction; one that did not would hand the next call an open one
@@ -354,8 +308,8 @@ final class Connection: @unchecked Sendable {
     precondition(!inTransaction, "SQLite kept a transaction open after ROLLBACK\(refusal)")
   }
 
-  /// Turns foreign key enforcement back on. A connection that stayed without it would take every later write's
-  /// broken reference in silence, so that is no state to go on in.
+  /// A connection left without enforcement would take every later write's broken reference in silence: that is no
+  /// state to go on in.
   func enforceForeignKeys() {
     let state: String
     do {
@@ -367,9 +321,9 @@ final class Connection: @unchecked Sendable {
     precondition(state == "1", "SQLite left foreign keys off")
   }
 
-  /// Every row of the file that refers to a row that is not there (the first hundred).
   func foreignKeyViolations() throws(SQLiteError) -> [SQLiteForeignKeyViolation] {
-    let sql = "SELECT \"table\", \"rowid\", \"parent\" FROM pragma_foreign_key_check LIMIT 100"
+    let sql =
+      "SELECT \"table\", \"rowid\", \"parent\" FROM pragma_foreign_key_check LIMIT \(Self.violationLimit)"
     do throws(SQLiteError) {
       return try rows(sql, binding: [], readOnly: false, atMostOne: false).map {
         row throws(SQLiteError) in
@@ -377,7 +331,6 @@ final class Connection: @unchecked Sendable {
           table: try row["table"], rowID: try row["rowid"], parent: try row["parent"])
       }
     } catch .failed(let cause) {
-      // the check is the package's statement, not the caller's: named for what it is
       throw .failed(
         SQLiteFailure(
           code: cause.code, extendedCode: cause.extendedCode, message: cause.message,
@@ -385,9 +338,6 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// Runs one statement that returns no rows; the rows it changed itself. SQLite's count stays an earlier
-  /// statement's after one that is no INSERT, UPDATE or DELETE: such a one leaves the total as it was, and counts 0.
-  /// `notes` are those of the write the statement is part of.
   func execute(
     _ sql: String, binding binds: [(any SQLiteConvertible)?], pieces: [String]? = nil,
     notes: WriteNotes? = nil
@@ -410,11 +360,11 @@ final class Connection: @unchecked Sendable {
         throw .connectionSetting(sql: sql)
       }
     }
+    // SQLite's count stays an earlier statement's after one that is no INSERT, UPDATE or DELETE: such a one leaves
+    // the total as it was
     return sqlite3_total_changes64(handle) == before ? 0 : Int(sqlite3_changes64(handle))
   }
 
-  /// Prepares, binds and runs one statement that returns rows; a second row is refused when `atMostOne`. `notes` are
-  /// those of the write the statement is part of; a read has none.
   func rows(
     _ sql: String, binding binds: [(any SQLiteConvertible)?], pieces: [String]? = nil,
     readOnly: Bool,
@@ -456,9 +406,6 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// The one statement of `sql`, parsed as `mode`'s, or why there is none (a second and none are refused), and what
-  /// the parse saw, which holds whatever became of the statement. The one place the authorizer's report is written
-  /// and read: emptied before the parse, taken out after it.
   private func prepare(_ sql: String, as mode: ParseMode) -> (
     statement: Result<OpaquePointer, SQLiteError>, report: ParseReport
   ) {
@@ -485,7 +432,6 @@ final class Connection: @unchecked Sendable {
       }
       guard let statement else { return .failure(.noStatement(sql: sql)) }
       if let tail, tail.pointee != 0 {
-        // what follows the first statement: nothing but blanks, semicolons and comments may
         var next: OpaquePointer?
         authorizer.parse?.mode = .tail
         let tailCode = sqlite3_prepare_v3(handle, tail, -1, 0, &next, nil)
@@ -500,8 +446,6 @@ final class Connection: @unchecked Sendable {
     return (prepared, report)
   }
 
-  /// The names of the statement's parameters by their numbers, from 1: nil for one with no name (a `?`, or a number
-  /// a `?N` left unused below it).
   private func parameterNames(of statement: OpaquePointer) -> [String?] {
     (0..<sqlite3_bind_parameter_count(statement)).map {
       sqlite3_bind_parameter_name(statement, $0 + 1).map { String(cString: $0) }
@@ -533,7 +477,6 @@ final class Connection: @unchecked Sendable {
       switch value {
       case .integer(let value): code = sqlite3_bind_int64(statement, n, value)
       case .real(let value):
-        // SQLite would store NULL in a NaN's place
         guard !value.isNaN else { throw .notANumber(sql: sql, valueNumber: i + 1) }
         code = sqlite3_bind_double(statement, n, value)
       case .text(let value):
@@ -560,7 +503,6 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// A column's value; nil for TEXT whose bytes are no UTF-8, which a String cannot hold as they are.
   private func value(in statement: OpaquePointer, column: Int32) -> SQLiteValue? {
     switch sqlite3_column_type(statement, column) {
     case SQLITE_INTEGER: return .integer(sqlite3_column_int64(statement, column))
@@ -581,7 +523,6 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  /// SQLite's answer `code` to `sql` as the error of its kind.
   private func failure(_ code: Int32, for sql: String) -> SQLiteError {
     let extended = sqlite3_extended_errcode(handle)
     let failure = SQLiteFailure(

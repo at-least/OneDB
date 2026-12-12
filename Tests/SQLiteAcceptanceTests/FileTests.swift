@@ -1,11 +1,9 @@
-// What opening refuses, by the path it is given or by what the file there holds.
 import Foundation
 import SQLite
 import TestSupport
 import Testing
 
 @Suite struct FileTests {
-  /// C ends a string at a NUL: the file opened would be the one named by what stands before it.
   @Test func aPathHoldingANULIsRefusedAndNoFileIsMade() async throws {
     try await withScratch { folder in
       let before = folder.appending(path: "short").path

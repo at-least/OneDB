@@ -1,5 +1,3 @@
-// The file is an ordinary SQLite file: another library's connection may have made it and left it out of WAL, and
-// another connection reads it while this package holds it open.
 import CSQLite
 import Foundation
 import TestSupport
@@ -7,7 +5,6 @@ import Testing
 
 @testable import SQLite
 
-/// Runs `sql` on a connection of the test's own, opened with `flags` and closed after; the first column of its rows.
 func elsewhere(_ path: String, flags: Int32, sql: String) throws -> [String] {
   var handle: OpaquePointer?
   defer { sqlite3_close_v2(handle) }
@@ -29,7 +26,6 @@ func elsewhere(_ path: String, flags: Int32, sql: String) throws -> [String] {
 }
 
 @Suite struct FileTests {
-  /// A file another connection holds locked for longer than the wait is refused by its path.
   @Test func aFileLockedByAnotherConnectionIsRefusedByItsPath() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "test.db").path
@@ -84,7 +80,6 @@ func elsewhere(_ path: String, flags: Int32, sql: String) throws -> [String] {
     }
   }
 
-  /// A checkpoint from another connection copies the log into the file; the read under way keeps what it saw.
   @Test func aReadsSnapshotOutlivesACheckpoint() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

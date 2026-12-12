@@ -1,5 +1,3 @@
-// One statement's text and the values it binds, written as one string literal: a value interpolated into the literal
-// becomes a parameter, never text, so no value can change what the statement is.
 import Foundation
 
 /// The SQL of one call. Made only from a string literal: `"SELECT … WHERE \"id\" = \(id)"` binds `id` to a parameter. A
@@ -10,10 +8,11 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   /// so that a `?` written by hand takes a place of its own beside them and is seen.
   public let text: String
   let binds: [(any SQLiteConvertible)?]
-  /// The text between the values: one piece more than there are values.
   let pieces: [String]
 
   private init(pieces: [String], binds: [(any SQLiteConvertible)?]) {
+    precondition(
+      pieces.count == binds.count + 1, "a statement has one piece more than it has values")
     self.pieces = pieces
     self.binds = binds
     // numbered here, once the whole statement is known: a part brought in by \(sql:) has no numbers of its own
@@ -30,22 +29,15 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     self.text = text
   }
 
-  /// The name of the interpolated value numbered `number`, from 1.
   static func parameter(_ number: Int) -> String { ":value\(number)" }
 
-  /// What is wrong with a statement's parameters, where they are not its interpolated values.
   enum ParameterFault: Equatable {
-    /// The value numbered `valueNumber`, from 1, is no parameter of the statement: it stands inside quotes or a
-    /// comment.
     case valueNotAParameter(valueNumber: Int)
-    /// Every value is a parameter, and the statement has one more, or one in another place: written by hand.
     case handParameter
   }
 
-  /// Nil when a statement's parameters are the `valueCount` values interpolated, each under the name `parameter`
-  /// gives it and none else; otherwise what is wrong, the lowest value that is no parameter before a parameter
-  /// written by hand. `names` are the statement's parameter names by their numbers, as SQLite gives them: it numbers
-  /// named parameters in the order they first stand, so the values' names alone stand in the values' order.
+  /// SQLite numbers named parameters in the order they first stand: `names` equal to the values' names in their
+  /// order holds no parameter written by hand.
   static func parameterFault(names: [String?], valueCount: Int) -> ParameterFault? {
     let wanted = (0..<valueCount).map { parameter($0 + 1) }
     if names == wanted { return nil }

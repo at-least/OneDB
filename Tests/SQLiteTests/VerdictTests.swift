@@ -1,11 +1,9 @@
-// The authorizer's answers no statement of a body reaches through SQLite, asked with values and no database.
 import CSQLite
 import Testing
 
 @testable import SQLite
 
 @Suite struct VerdictTests {
-  /// The verdict of an action whose strings are not read.
   private func verdict(_ action: Int32, mode: ParseMode = .body) -> Verdict {
     Authorizer.verdict(action: action, first: nil, second: nil, schema: nil, mode: mode)
   }

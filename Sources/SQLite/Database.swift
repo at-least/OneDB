@@ -1,15 +1,11 @@
-// A database file opened with one writer connection and a pool of reader connections in WAL mode. The connections are
-// never handed out: a caller gives `write` or `read` a synchronous body, which runs on the connection's own thread
-// inside one transaction and is given that transaction's value.
-
 public final class SQLiteDatabase: Sendable {
   private let writer: Lane
   private let readers: Lane
 
   /// Opens (creating it if needed) the file at `path` in WAL mode, with four reader connections and a wait of ten
   /// seconds for another connection's lock before `SQLiteError.busy`; foreign keys are enforced and each commit is
-  /// synced (Package.swift's defines). Blocks the caller while it opens; refuses `:memory:`, the empty path and a file
-  /// that cannot be put in WAL mode.
+  /// synced (Package.swift's defines). Blocks the caller while it opens; refuses `:memory:`, the empty path, a path
+  /// holding a NUL, a file this process may not write and a file that cannot be put in WAL mode.
   public convenience init(path: String) throws(SQLiteError) {
     try self.init(path: path, readers: 4, busyTimeout: .seconds(10))
   }
@@ -32,12 +28,11 @@ public final class SQLiteDatabase: Sendable {
     readers = Lane(readerConnections, name: "sqlite reader")
   }
 
-  /// Calls waiting for the writer and for a reader: the tests' way to know a call is queued.
+  /// The tests' way to know a call is queued.
   var queuedWrites: Int { writer.queuedCount }
   var queuedReads: Int { readers.queuedCount }
   var readerCount: Int { readers.threadCount }
 
-  /// The connections close once the last call has returned.
   deinit {
     writer.close()
     readers.close()
@@ -106,14 +101,11 @@ public final class SQLiteDatabase: Sendable {
   ) throws -> T {
     try connection.control("BEGIN IMMEDIATE")
     let notes = WriteNotes()
-    // once the transaction has ended, however it ended
     defer { if notes.setsDeferral { connection.forgetKept() } }
     let tx = SQLiteWriteTx(connection, notes: notes)
     do {
       let value = try run(body, with: tx)
-      // a body that caught the error SQLite rolled back on has nothing left to commit
       guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: "COMMIT") }
-      // a body that caught that refusal still commits nothing temporary
       if let sql = notes.madeTemporary { throw SQLiteError.connectionSetting(sql: sql) }
       if checkingForeignKeys {
         let violations = try connection.foreignKeyViolations()
@@ -128,8 +120,8 @@ public final class SQLiteDatabase: Sendable {
     }
   }
 
-  /// Runs `body` with its transaction's value, which refuses every use once `body` has returned or thrown: before
-  /// the transaction itself is ended, so a value that escaped its body never meets a later call's transaction.
+  /// `tx` is ended before its transaction is, so a value that escaped its body never meets a later call's
+  /// transaction.
   private static func run<Tx: SQLiteReadTx, T>(_ body: (Tx) throws -> T, with tx: Tx) throws -> T {
     defer { tx.end() }
     return try body(tx)
@@ -183,15 +175,12 @@ public final class SQLiteDatabase: Sendable {
   }
 }
 
-/// What the statements of one write left for its end: made when the write begins, read when its body has returned.
 final class WriteNotes {
-  /// The first statement of the write that left something in the temporary schema.
   var madeTemporary: String?
-  /// A statement of the write gave `PRAGMA defer_foreign_keys` an argument. SQLite decides while it parses a
-  /// statement whether a foreign key's RESTRICT acts at once or at the commit, by `PRAGMA defer_foreign_keys` as it
-  /// stands then. Setting it makes SQLite parse every statement again; the end of the transaction, which sets it
-  /// back, does not: a statement kept from a write that deferred would defer in every later one. So the statements
-  /// kept are dropped when such a write ends.
+  /// SQLite decides while it parses a statement whether a foreign key's RESTRICT acts at once or at the commit, by
+  /// `PRAGMA defer_foreign_keys` as it stands then. Setting it makes SQLite parse every statement again; the end of
+  /// the transaction, which sets it back, does not: a statement kept from a write that deferred would defer in every
+  /// later one, so the kept statements are dropped when such a write ends.
   var setsDeferral = false
 }
 
@@ -199,7 +188,7 @@ final class WriteNotes {
 /// Sendable, so it cannot be captured by a Task, and it refuses every use once its body has returned.
 public class SQLiteReadTx {
   private var connection: Connection?
-  /// Those of the write this is the transaction of; nil in a read, whose statements may not write.
+  /// Nil in a read: `rows` and `row` pass `readOnly` by it.
   fileprivate let notes: WriteNotes?
 
   fileprivate init(_ connection: Connection, notes: WriteNotes?) {
@@ -209,7 +198,6 @@ public class SQLiteReadTx {
 
   fileprivate func end() { connection = nil }
 
-  /// The connection, while the transaction is open.
   fileprivate func connection(for sql: String) throws(SQLiteError) -> Connection {
     guard let connection else { throw .transactionEnded }
     guard connection.inTransaction else { throw .rolledBack(sql: sql) }

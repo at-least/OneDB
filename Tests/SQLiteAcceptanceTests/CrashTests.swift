@@ -1,4 +1,3 @@
-// A process killed inside a write leaves the file whole: its committed row is there, its half transaction is not.
 import Dispatch
 import Foundation
 import SQLite
@@ -11,7 +10,6 @@ import Testing
   import Darwin
 #endif
 
-/// The child started by posix_spawn, its stdout a pipe this test reads.
 struct Child {
   let pid: pid_t
   let output: Int32
@@ -41,7 +39,6 @@ struct Child {
     output = pipe[0]
   }
 
-  /// The child's stdout up to its first newline, read on a dispatch thread; nil at end of file.
   func line() async -> String? {
     let output = output
     return await withCheckedContinuation { continuation in
@@ -59,7 +56,6 @@ struct Child {
     }
   }
 
-  /// Kills the child by its pid and reaps it; the signal it died of.
   func kill() -> Int32 {
     _ = Foundation.kill(pid, SIGKILL)
     var status: Int32 = 0
@@ -81,7 +77,7 @@ struct Child {
         (try? FileManager.default.attributesOfItem(atPath: path + "-wal")[.size] as? Int) ?? 0
       #expect(child.kill() == SIGKILL)
       #expect(said == "inside", "the child stopped before its transaction")
-      // 200 rows of 64 KiB overflow SQLite's page cache: the half transaction's pages were in the WAL when it died
+      // 200 rows of 64 KiB overflow SQLite's page cache: the half transaction's pages were in the log (`-wal`) when it died
       #expect(wal > 4 << 20, "the WAL held \(wal) bytes")
       let db = try SQLiteDatabase(path: path)
       let integrity: [String] = try await db.write { tx in

@@ -1,4 +1,3 @@
-// The SQLite linked is the one vendored, built with the options Package.swift states.
 import CSQLite
 import SQLite
 import Testing

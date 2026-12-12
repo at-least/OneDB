@@ -1,5 +1,3 @@
-// The values a statement binds and a row holds: SQLite's five storage classes, and the one protocol a Swift type
-// converts through, both ways.
 import Foundation
 
 /// One value as SQLite stores it.
@@ -10,7 +8,6 @@ public enum SQLiteValue: Hashable, Sendable {
   case blob(Data)
   case null
 
-  /// The value with its storage class, as an error shows what it found.
   var shown: String {
     switch self {
     case .integer(let value): "INTEGER \(value)"
@@ -22,16 +19,10 @@ public enum SQLiteValue: Hashable, Sendable {
   }
 }
 
-/// A Swift type bound to a statement's parameter and read from a row's column. The set is closed: the public ways in
-/// (`SQL`'s interpolations, `SQLiteRow`'s subscripts) name each type, and a type of a caller's own goes through one of
-/// them (an id's or an enum's `rawValue`). A stored value that does not fit the type is refused, never turned into a
-/// zero or an empty string: `init?(sqliteValue:)` answers nil, and the row's reading throws `SQLiteError.mismatch`.
+/// Internal, so the set is closed: `SQL`'s interpolations and `SQLiteRow`'s subscripts name each type.
 protocol SQLiteConvertible: Sendable {
-  /// The value bound for this one.
   var sqliteValue: SQLiteValue { get throws(SQLiteError) }
-  /// This type's value from a stored one, or nil when the stored one does not fit.
   init?(sqliteValue: SQLiteValue)
-  /// What a mismatch names as the type asked for.
   static var sqliteTypeName: String { get }
 }
 
@@ -43,7 +34,6 @@ extension SQLiteValue: SQLiteConvertible {
 
 extension Int64: SQLiteConvertible {
   var sqliteValue: SQLiteValue { .integer(self) }
-  /// An INTEGER only: a REAL is refused, never truncated.
   init?(sqliteValue: SQLiteValue) {
     guard case .integer(let value) = sqliteValue else { return nil }
     self = value
@@ -62,7 +52,7 @@ extension Int: SQLiteConvertible {
 
 extension Double: SQLiteConvertible {
   var sqliteValue: SQLiteValue { .real(self) }
-  /// A REAL, or an INTEGER a Double holds exactly (an aggregate of integers comes back INTEGER).
+  /// An INTEGER too, where a Double holds it exactly: an aggregate of integers comes back INTEGER.
   init?(sqliteValue: SQLiteValue) {
     switch sqliteValue {
     case .real(let value): self = value
@@ -77,7 +67,6 @@ extension Double: SQLiteConvertible {
 
 extension Bool: SQLiteConvertible {
   var sqliteValue: SQLiteValue { .integer(self ? 1 : 0) }
-  /// The INTEGER 0 or 1 alone, as SQLite's comparisons and EXISTS give them.
   init?(sqliteValue: SQLiteValue) {
     switch sqliteValue {
     case .integer(0): self = false
@@ -90,7 +79,6 @@ extension Bool: SQLiteConvertible {
 
 extension String: SQLiteConvertible {
   var sqliteValue: SQLiteValue { .text(self) }
-  /// TEXT only: a BLOB is refused.
   init?(sqliteValue: SQLiteValue) {
     guard case .text(let value) = sqliteValue else { return nil }
     self = value
@@ -100,7 +88,6 @@ extension String: SQLiteConvertible {
 
 extension Data: SQLiteConvertible {
   var sqliteValue: SQLiteValue { .blob(self) }
-  /// BLOB only: TEXT is refused.
   init?(sqliteValue: SQLiteValue) {
     guard case .blob(let value) = sqliteValue else { return nil }
     self = value
@@ -109,9 +96,6 @@ extension Data: SQLiteConvertible {
 }
 
 extension Date: SQLiteConvertible {
-  /// TEXT `YYYY-MM-DD HH:MM:SS.SSS` UTC, GRDB's stored form, byte for byte: the millisecond rounded half up, as GRDB's
-  /// DateFormatter writes it. Years 1601 to 9999 alone: outside them GRDB counts by the Julian calendar or writes
-  /// five digits, and a stored time is refused rather than written in another shape.
   var sqliteValue: SQLiteValue {
     get throws(SQLiteError) {
       guard let text = StoredTime.text(self) else {
@@ -120,7 +104,6 @@ extension Date: SQLiteConvertible {
       return .text(text)
     }
   }
-  /// TEXT in exactly that shape, a day the calendar has; the Date GRDB reads from it, bit for bit.
   init?(sqliteValue: SQLiteValue) {
     guard case .text(let text) = sqliteValue, let date = StoredTime.date(text) else { return nil }
     self = date
@@ -128,19 +111,22 @@ extension Date: SQLiteConvertible {
   static var sqliteTypeName: String { "Date" }
 }
 
-/// GRDB's stored form of a Date, in integer arithmetic (the proleptic Gregorian calendar, which GRDB's agrees with
-/// from 1583 on): the goldens Tests/TestSupport/Goldens/grdb-dates.tsv are GRDB 7.12.1's own text and read-back.
+/// GRDB's stored form of a Date, byte for byte and bit for bit (Tests/TestSupport/Goldens/grdb-dates.tsv is GRDB
+/// 7.12.1's own text and read-back): the millisecond rounded half up, as GRDB's DateFormatter writes it, in the
+/// proleptic Gregorian calendar, which GRDB's agrees with from 1583 on. Years 1601 to 9999 alone: outside them GRDB
+/// counts by the Julian calendar or writes five digits.
 enum StoredTime {
-  /// Milliseconds since 1970 of 1601-01-01 00:00:00.000 and 9999-12-31 23:59:59.999.
-  private static let first: Int64 = -11_644_473_600_000
-  private static let last: Int64 = 253_402_300_799_999
+  private static let millisecondsFrom1970To1601: Int64 = -11_644_473_600_000
+  private static let millisecondsFrom1970ToEndOf9999: Int64 = 253_402_300_799_999
   private static let secondsFrom1970To2001: Int64 = 978_307_200
 
   static func text(_ date: Date) -> String? {
     let scaled =
       ((date.timeIntervalSinceReferenceDate + Double(secondsFrom1970To2001)) * 1000 + 0.5).rounded(
         .down)
-    guard scaled >= Double(first), scaled <= Double(last) else { return nil }
+    guard scaled >= Double(millisecondsFrom1970To1601),
+      scaled <= Double(millisecondsFrom1970ToEndOf9999)
+    else { return nil }
     let ms = Int64(scaled)
     let (dayCount, msOfDay) = ms.quotientAndRemainder(dividingBy: 86_400_000)
     let (days, inDay) = msOfDay < 0 ? (dayCount - 1, msOfDay + 86_400_000) : (dayCount, msOfDay)
@@ -199,7 +185,7 @@ enum StoredTime {
     }
   }
 
-  /// Days since 1970-01-01 of a civil date (H. Hinnant's days_from_civil).
+  /// H. Hinnant's days_from_civil.
   private static func daysFromCivil(year y0: Int64, month m: Int64, day d: Int64) -> Int64 {
     let y = m <= 2 ? y0 - 1 : y0
     let era = (y >= 0 ? y : y - 399) / 400
@@ -209,7 +195,7 @@ enum StoredTime {
     return era * 146_097 + doe - 719_468
   }
 
-  /// The civil date of a day since 1970-01-01 (H. Hinnant's civil_from_days).
+  /// H. Hinnant's civil_from_days.
   private static func civilFromDays(_ z0: Int64) -> (Int64, Int64, Int64) {
     let z = z0 + 719_468
     let era = (z >= 0 ? z : z - 146_096) / 146_097

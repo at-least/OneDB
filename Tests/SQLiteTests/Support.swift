@@ -1,10 +1,7 @@
-// What only the unit tests share: a database opened through the internal initializer.
 import Foundation
 
 @testable import SQLite
 
-/// A database on a fresh file in `folder` with `readers` readers and one table `t(x INTEGER NOT NULL)`. A test that
-/// names neither number calls TestSupport's `freshDatabase(_:)`, which opens as a caller does.
 func freshDatabase(_ folder: URL, readers: Int, busyTimeout: Duration = .seconds(10)) async throws
   -> SQLiteDatabase
 {

@@ -1,5 +1,3 @@
-// Transactions: one writer at a time from BEGIN to COMMIT, a read's snapshot from its start, every seam a cancellation
-// can cut, and no thread of Swift's cooperative pool held by SQLite. Each order is forced by latches, never by a sleep.
 import Dispatch
 import Foundation
 import SQLite
@@ -30,8 +28,6 @@ import Testing
       #expect(try await count(db) == 1)
     }
   }
-
-  // MARK: cancellation, at each seam
 
   @Test func aCallerCancelledBeforeItsWriteNeverRunsTheBody() async throws {
     try await withScratch { folder in
@@ -90,7 +86,6 @@ import Testing
     }
   }
 
-  /// A deferred foreign key fails the COMMIT itself, which leaves SQLite's transaction open: it is rolled back.
   @Test func aCommitThatFailsIsRolledBack() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -108,7 +103,6 @@ import Testing
         Issue.record("the commit of a dangling deferred reference threw nothing, want .constraint")
       } catch SQLiteError.constraint(let failure) {
         #expect(failure.sql == "COMMIT")
-        // in the caller's words: it wrote no COMMIT
         let words = SQLiteError.constraint(failure).description
         #expect(words.hasPrefix("SQLite refused the commit of this write by a constraint (787)"))
         #expect(!words.contains("`COMMIT`"))
@@ -121,8 +115,6 @@ import Testing
     }
   }
 
-  /// A trigger's RAISE(ROLLBACK) ends SQLite's transaction under the body: a body that catches the error and goes on
-  /// is refused, not left writing in autocommit.
   @Test func aTransactionSQLiteRolledBackRefusesWhatFollows() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -161,14 +153,11 @@ import Testing
     }
   }
 
-  // MARK: a write without foreign keys
-
   @Test func aTableOthersReferenceIsRebuiltWithoutForeignKeysAndItsChildrenStay() async throws {
     try await withScratch { folder in
       let db = try await family(folder)
       try await db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: true) }
       #expect(try await children(db) == [10])
-      // the child refers to the rebuilt table, and the reference is enforced again
       let refused = await #expect(throws: SQLiteError.self) {
         try await db.write { tx in
           try tx.execute("INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)")
@@ -197,7 +186,7 @@ import Testing
     }
   }
 
-  /// The package's own PRAGMA that turns enforcement off and on is a kept statement: it must act each time it runs.
+  /// The package's own PRAGMA that turns enforcement off and on is a kept statement, and acts each time it runs.
   @Test func aSecondRebuildWithoutForeignKeysKeepsTheChildrenToo() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -234,8 +223,6 @@ import Testing
     }
   }
 
-  /// SQLite decides while parsing whether RESTRICT acts at once, by the flag as it stands then: a statement kept
-  /// from a write that deferred must not defer in the next, nor one kept from before refuse at once in one that does.
   @Test func aStatementKeptUnderDeferredForeignKeysIsNotUsedWithoutThemNorTheOtherWay() async throws
   {
     try await withScratch { folder in
@@ -259,13 +246,11 @@ import Testing
         )
         return
       }
-      // kept from the write above, where it refused at once: deferred here, it must wait for the commit
       try await db.write { tx in
         try tx.execute("PRAGMA defer_foreign_keys = ON")
         try tx.execute(emptying)
         try fill(tx)
       }
-      // kept from the write above, where it deferred: here it must refuse at once again
       let refusedAgain = await #expect(throws: SQLiteError.self) {
         try await db.write { tx in try tx.execute(emptying) }
       }
@@ -275,7 +260,6 @@ import Testing
         )
         return
       }
-      // and the same a second time round
       try await db.write { tx in
         try tx.execute("PRAGMA defer_foreign_keys = ON")
         try tx.execute(emptying)
@@ -287,7 +271,6 @@ import Testing
     }
   }
 
-  /// After a large deletion the file keeps its size until it is rebuilt; a body cannot do that, and is told who can.
   @Test func vacuumGivesBackTheSpaceOfDeletedRowsAndKeepsTheRest() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "test.db").path
@@ -320,7 +303,6 @@ import Testing
         try tx.rows("SELECT \"id\" FROM \"big\" ORDER BY \"id\"").map { try $0["id"] }
       }
       #expect(kept == [1, 2, 3])
-      // the writer goes on as before, its kept statements good
       try await db.write { tx in try tx.execute("INSERT INTO \"big\" (\"body\") VALUES ('y')") }
       let after: Int64? = try await db.read { tx in
         try tx.row("SELECT count(*) AS \"n\" FROM \"big\"")?["n"]
@@ -329,8 +311,6 @@ import Testing
     }
   }
 
-  /// A reference SQLite cannot check (its parent column is no key) fails the check before the commit, and the error
-  /// names that check, not a statement the caller never wrote.
   @Test func aReferenceThatCannotBeCheckedIsNamedAsTheChecksFailure() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

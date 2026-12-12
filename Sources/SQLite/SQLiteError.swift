@@ -1,4 +1,3 @@
-// What SQLite refuses, and what this package refuses before SQLite sees it: each case's words name the fix.
 import Foundation
 
 /// SQLite's own answer to a call: its result code, extended code and message, and the SQL that was running.
@@ -73,7 +72,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case foreignKeyViolations([SQLiteForeignKeyViolation])
   /// The file could not be opened: SQLite's own answer (no folder, no permission, no database, a lock held past the
   /// busy timeout), or the package's, with code SQLITE_MISUSE (21) and its words in `message` (a path that names no
-  /// file, a file that will not go into WAL).
+  /// file, a file this process may not write, a file that will not go into WAL).
   case cannotOpen(path: String, SQLiteFailure)
 
   /// - Complexity: O(n) in the columns or the violations the error holds.

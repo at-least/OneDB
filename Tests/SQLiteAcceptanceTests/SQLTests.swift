@@ -1,4 +1,3 @@
-// A statement's values are parameters, never text: what is interpolated into a SQL literal cannot change the statement.
 import Foundation
 import SQLite
 import TestSupport
@@ -74,13 +73,10 @@ import Testing
           try tx.rows("SELECT \"code\" FROM \"codes\" WHERE \"code\" IN (\(["1"]))").count,
         ]
       }
-      // a written list is converted to the column's type; a bound list is not, so a list is given in that type
       #expect(found == [1, 0, 1])
     }
   }
 
-  /// A STRICT column stores a value in its own type where it can and refuses it where it cannot, so what was bound
-  /// as one type may read back only as another.
   @Test func aValueStoredTakesItsColumnsTypeAndReadsAsThat() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -110,9 +106,6 @@ import Testing
     }
   }
 
-  /// SQLite stores as TEXT whatever bytes it is given (a CAST, another program). A String made of them would hold
-  /// U+FFFD where they are no UTF-8, and written back would change the row: the read is refused, and the bytes are
-  /// read as data.
   @Test func textThatIsNotUTF8IsRefusedAndItsBytesAreReadAsData() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -151,8 +144,6 @@ import Testing
     }
   }
 
-  /// Text with a NUL in it, empty text and empty data are values like any other once stored: not NULL, found again
-  /// by what they are.
   @Test func aNULInTextAndTheEmptyValuesAreStoredAndFoundAgain() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -184,18 +175,15 @@ import Testing
     }
   }
 
-  /// What follows a value is no part of its parameter's name: `\(a)\(literal: 5)` is not the fifteenth value.
   @Test func aValuesParameterEndsWhereTheValueDoes() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let sql: SQL = "SELECT \(3) + \(4)\(literal: 0) AS \"n\""
       #expect(sql.text == "SELECT :value1 + :value2 0 AS \"n\"")
       await #expect(throws: SQLiteError.self) { _ = try await db.read { tx in try tx.rows(sql) } }
-      // another database's cast: SQLite would take `::integer` into the name, and the value with it
       let cast: SQL = "SELECT \(3)::integer AS \"n\""
       #expect(cast.text == "SELECT :value1 ::integer AS \"n\"")
       await #expect(throws: SQLiteError.self) { _ = try await db.read { tx in try tx.rows(cast) } }
-      // to SQLite a character past ASCII is a letter: here the column's name, not the rest of the parameter's
       let named: Int64? = try await db.read { tx in try tx.row("SELECT \(3)😀")?["😀"] }
       #expect(named == 3)
       let called: SQL = "SELECT \(3)(2) AS \"n\""
@@ -232,7 +220,6 @@ import Testing
   @Test func aNaNIsRefusedNotStoredAsNULL() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      // the error says which statement of the body, and which of its values
       let second: SQL = "INSERT INTO \"reals\" (\"r\") VALUES (\(1.5)), (\(Double.nan))"
       await #expect(throws: SQLiteError.notANumber(sql: second.text, valueNumber: 2)) {
         try await db.write { tx in
@@ -241,7 +228,6 @@ import Testing
           try tx.execute(second)
         }
       }
-      // whichever way a Double comes
       let asValue = SQLiteValue.real(.nan)
       let optional: Double? = .nan
       for sql: SQL in [
@@ -271,7 +257,6 @@ import Testing
     }
   }
 
-  /// A condition made once and used inside two statements keeps its values in their places.
   @Test func aPartMadeElsewhereBringsItsValuesInOrder() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -303,7 +288,6 @@ import Testing
 }
 
 extension SQLTests {
-  /// An underscore next would be read as the rest of the parameter's name: here it begins the column's.
   @Test func aValuesParameterEndsBeforeAnUnderscore() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

@@ -1,6 +1,3 @@
-// Transactions, where a test needs the count of calls queued or a reader count of its own: writes in the order called,
-// a call cancelled while it waits, a read's connection after a throw, a vacuum beside a read, and no thread of Swift's
-// cooperative pool held by SQLite. Each order is forced by latches, never by a sleep.
 import Dispatch
 import Foundation
 import Synchronization
@@ -10,7 +7,6 @@ import Testing
 @testable import SQLite
 
 @Suite(.timeLimit(.minutes(1))) struct TransactionTests {
-  /// Each write is called once the one before it waits in the queue: an order, not a race.
   @Test func writesRunOneAtATimeInTheOrderCalled() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -45,8 +41,6 @@ import Testing
     }
   }
 
-  // MARK: cancellation, at each seam
-
   @Test func aWriteCancelledWhileQueuedNeverRunsAndTheNextOneDoes() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -66,7 +60,6 @@ import Testing
         }
       }
       try await until { db.queuedWrites > 0 }
-      // the queued write's caller resumes at its cancel, while the holder still holds the writer
       queued.cancel()
       await #expect(throws: CancellationError.self) { try await queued.value }
       latch.release()
@@ -89,8 +82,7 @@ import Testing
     }
   }
 
-  /// A read under way keeps the log from being copied whole; a vacuum that waited for it would hold every write
-  /// behind it. The busy timeout here is longer than a test's patience, so a vacuum that waits is one that never came.
+  /// The busy timeout here is longer than a test's patience, so a vacuum that waits is one that never came.
   @Test func aVacuumWaitsForNoReadAndRunsAgain() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder, readers: 2, busyTimeout: .seconds(60))
@@ -114,18 +106,14 @@ import Testing
       try await vacuum.value
       latch.release()
       #expect(try await read.value == 1)
-      // its own statements are kept ones: they act each time
       try await db.vacuum()
       try await db.vacuum()
       #expect(try await count(db) == 2)
     }
   }
 
-  // MARK: the cooperative pool
-
-  /// More bodies than Swift's cooperative pool has threads are held inside SQLite's lanes at once, and an unrelated
-  /// task still runs: a body never occupies a thread of the pool (run inline on the caller's thread, they would
-  /// take every one and the unrelated task would never start; the time limit fails it).
+  /// Run inline on their callers' threads, the bodies would take every thread of the pool and the unrelated task
+  /// would never start: the time limit fails it.
   @Test func heldBodiesOccupyNoThreadOfTheCooperativePool() async throws {
     try await withScratch { folder in
       let width = ProcessInfo.processInfo.activeProcessorCount
@@ -137,7 +125,6 @@ import Testing
           group.addTask { try await db.read { _ in try latch.hold() } }
         }
         for latch in latches { try await latch.waitEntered() }
-        // every body is held now; an unrelated task, on the pool, still finishes
         let unrelated = await Task.detached { (0..<1000).reduce(0, +) }.value
         #expect(unrelated == 499_500)
         for latch in latches { latch.release() }

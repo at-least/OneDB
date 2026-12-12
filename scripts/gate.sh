@@ -1,12 +1,7 @@
 #!/usr/bin/env bash
-# swift-sqlite's gate: swift-format's lint with the repository's .swift-format, no two of the package's names equal but
-# for case (scripts/names-check.sh), no `@testable` or `import CSQLite` in the acceptance tests or their support, the
-# build of every target with every warning an error (Package.swift's settings), the tests of both targets (a run that
-# ran none fails), and the test of scripts/upstream-check.sh: for SQLite 3.43.0 it lists CVE-2023-7104 (needs the
-# network). Each step one line with its seconds, under a wall-clock bound; a failing step prints its output and the
-# gate stops there. The last line says what passed: the tree gated (the one a commit of the working files as they
-# stand will have) and the machine, and each test run's own line says how many ran (one run for each test target on
-# Linux).
+# Needs the network (the upstream step). The tree its last line names is the one a commit of the working files as they
+# stand will have.
+#   scripts/gate.sh
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 PATH=$HOME/.local/share/swiftly/bin:$PATH
@@ -36,12 +31,16 @@ run format 2m "${format[@]}" lint --strict --parallel --recursive Package.swift 
 run names 1m scripts/names-check.sh .
 run boundary 1m bash -c '! grep -rnE "@testable|import CSQLite" Tests/SQLiteAcceptanceTests Tests/TestSupport ||
   { echo "gate: a test that needs an internal is a unit test: move it to Tests/SQLiteTests"; exit 1; }'
+run manifest 1m bash -c '! grep -n "unsafeFlags" Package.swift ||
+  { echo "gate: SwiftPM refuses unsafeFlags in a package taken by version: state the setting another way"; exit 1; }'
+run waits 1m bash -c '! grep -rnE --include="*.swift" "sleep|\.wait\(\)" Tests ||
+  { echo "gate: a test forces its order and bounds its wait: use TestSupport (Latch, until, offPool, waited), which throws when patience runs out"; exit 1; }'
 run build 15m swift build --build-tests
 run test 5m bash -c 'out=$(swift test --skip-build 2>&1); status=$?; echo "$out"
   [ "$status" -eq 0 ] && grep -Eq "Test run with [1-9][0-9]* tests? .*passed" <<<"$out" &&
     ! grep -Eq "Test run with 0 tests" <<<"$out"'
 grep -Eo "Test run with [0-9]+ tests? in [0-9]+ suites? passed" "$logs/test.log"
-# scripts/upstream-check.sh on SQLite 3.43.0 says it is affected by CVE-2023-7104, and exits 1
+# the check's own test: a release OSV knows affected
 run upstream 5m bash -c 'out=$(scripts/upstream-check.sh 3.43.0); status=$?; echo "$out"
   [ "$status" -eq 1 ] && grep -q "affecting this commit: .*CVE-2023-7104" <<<"$out"'
 cp "$(git rev-parse --git-dir)/index" "$logs/index"

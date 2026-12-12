@@ -1,9 +1,7 @@
-// The crash test's child: `SQLiteCrashChild <path>` commits one row marked "committed", then begins a write of
-// 200 rows of 64 KiB each (enough to spill into the WAL), prints "inside" and waits inside that transaction for the
-// test to kill it. It ends itself after 120 s (alarm) should the test not.
 import Foundation
 import SQLite
 
+// should the test not kill it
 alarm(120)
 let arguments = CommandLine.arguments
 guard arguments.count == 2 else {

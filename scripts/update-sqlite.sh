@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
-# Vendors the SQLite release sqlite.org's download page offers (the newest: the page lists no other) into
-# Sources/CSQLite: the amalgamation's sqlite3.c and sqlite3.h, untouched. The zip's SHA3-256 must equal the one the
-# page prints beside it; its sha256 is recorded too. Written here: the sources, NOTICE's SQLite section (version, release
-# date from changes.html, the zip's URL, size and both hashes, the day it was taken) and the version and source id the
-# tests pin (Tests/SQLiteTests/Pinned.swift). Needs curl, unzip, openssl (3.x, for sha3-256).
+# Vendors the SQLite release sqlite.org's download page offers (the newest: the page lists no other): writes
+# Sources/CSQLite's two sources, NOTICE's first section and Tests/SQLiteTests/Pinned.swift. Needs curl, unzip,
+# openssl (3.x, for sha3-256).
 #   scripts/update-sqlite.sh
 # Then run the gate: `PRAGMA compile_options` and the version tests say what the new release changed.
 set -euo pipefail
@@ -44,7 +42,6 @@ let pinnedSourceID =
   "$source_id"
 EOF
 
-# NOTICE: the SQLite section is rewritten, the rest kept
 notice=$root/NOTICE
 {
   echo "swift-sqlite carries SQLite $version (https://sqlite.org), released $released, source id"

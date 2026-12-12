@@ -1,10 +1,8 @@
-// The SQLite linked is the one vendored, built with the options Package.swift states.
 import SQLite
 import TestSupport
 import Testing
 
-/// `PRAGMA compile_options` of the build, but `COMPILER=` (which names the compiler's version): Package.swift's defines
-/// and what SQLite reports of its own defaults. A define added, dropped or changed there changes this list.
+/// Without `COMPILER=`, which names the compiler's version.
 let statedCompileOptions = [
   "ATOMIC_INTRINSICS=1",
   "DEFAULT_AUTOVACUUM",

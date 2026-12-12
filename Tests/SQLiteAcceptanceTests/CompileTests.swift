@@ -1,21 +1,16 @@
-// What the compiler refuses: an await inside a body (so no write or read nested in a write), and the transaction
-// value leaving its body. Each planted file is compiled as a user of the built module would, to SIL, where Swift's
-// region isolation runs (a typecheck alone would pass the escapes), beside a control the same command builds.
 import Foundation
 import TestSupport
 import Testing
 
 // The plants are compiled by a process this test starts (swiftc): iOS has no Process, so none of this is built there.
 #if !os(iOS)
-  /// What swiftc said of one planted file.
   struct Compiled {
     let exit: Int32
     let diagnostics: String
   }
 #endif
 
-/// The folder SwiftPM built into, holding SQLite.swiftmodule and SQLiteCrashChild: at or above the test runner, or at
-/// or above the test bundle (on macOS the runner is the xctest host, which lives in the toolchain).
+/// At or above the test runner or the test bundle: on macOS the runner is the xctest host, in the toolchain.
 func productsFolder() throws -> URL {
   let fileManager = FileManager.default
   let starts = [Bundle.main.executableURL, Bundle(for: Anchor.self).bundleURL].compactMap { $0 }
@@ -38,7 +33,6 @@ func productsFolder() throws -> URL {
 private final class Anchor {}
 
 #if !os(iOS)
-  /// Compiles `body` (the statements of an async function given `db: SQLiteDatabase`) to SIL against the built module.
   func compile(_ body: String, in folder: URL) throws -> Compiled {
     let source = """
       import SQLite
@@ -69,7 +63,6 @@ private final class Anchor {}
   }
 
   @Suite struct CompileTests {
-    /// Each plant with the words the refusal must hold; the control is every plant's body without its fault.
     static let plants: [(name: String, body: String, refusal: String)] = [
       (
         "an await in a write",
@@ -176,7 +169,7 @@ private final class Anchor {}
       ),
     ]
 
-    /// The plants' bodies without their faults: what refuses a plant is its fault, not the command.
+    /// What refuses a plant is its fault, not the command.
     @Test func theSameCommandBuildsWhatIsWrittenRight() async throws {
       try await withScratch { folder in
         let control = try compile(

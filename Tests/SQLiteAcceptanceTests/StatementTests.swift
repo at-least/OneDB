@@ -1,11 +1,9 @@
-// What a body may say, and what is refused before SQLite runs it.
 import Foundation
 import SQLite
 import TestSupport
 import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct StatementTests {
-  /// SQLite's own prepare runs the first of two statements and says nothing of the second.
   @Test func aSecondStatementInOneCallIsRefusedAndNothingRuns() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -14,7 +12,6 @@ import Testing
         try await db.write { tx in try tx.execute(sql) }
       }
       #expect(try await count(db) == 0)
-      // a trailing semicolon, blanks and comments are no statement
       try await db.write { tx in
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3); -- done\n /* c */ ;  ")
       }
@@ -53,7 +50,6 @@ import Testing
         "INSERT INTO \"t\" (\"x\") VALUES (\(1) + ?1)",
         "INSERT INTO \"t\" (\"x\") VALUES (\(1) + :value1)",
         "INSERT INTO \"t\" (\"x\") VALUES (:value1 + \(1))",
-        // a value close after a keyword, and its number beside it
         "INSERT INTO \"t\" (\"x\") SELECT NOT\(1) + ?1",
         "INSERT INTO \"t\" (\"x\") SELECT 1 LIMIT\(1) OFFSET ?1",
         "INSERT INTO \"t\" (\"x\") VALUES (\(1) + \(2) + ?2)",
@@ -62,7 +58,6 @@ import Testing
           try await db.write { tx in try tx.execute(named) }
         }
       }
-      // a ? by hand does not take the place of a value lost inside quotes, though the count is the same
       let term = "a"
       let both: SQL = "SELECT \"x\" FROM \"t\" WHERE 'a' LIKE '%\(term)%' OR \"x\" = ?"
       await #expect(throws: SQLiteError.valueNotAParameter(sql: both.text, valueNumber: 1)) {
@@ -73,7 +68,6 @@ import Testing
         _ = try await db.read { tx in try tx.rows(named) }
       }
       #expect(try await count(db) == 0)
-      // a value inside a quoted name that happens to exist, and its own name by hand beside it
       let part = ":value1"
       try await db.write { tx in
         try tx.execute("CREATE TABLE \"q\" (\"c:value1\" INTEGER) STRICT")
@@ -82,7 +76,6 @@ import Testing
       await #expect(throws: SQLiteError.handParameter(sql: inAName.text)) {
         _ = try await db.read { tx in try tx.rows(inAName) }
       }
-      // a value's name inside a quoted string or a comment is text, and a ? there too: neither is a parameter
       let texts: [String] = try await db.read { tx in
         let row = try #require(
           try tx.row(
@@ -95,7 +88,6 @@ import Testing
     }
   }
 
-  /// A statement whose run failed is kept like any other, and its next run starts clean.
   @Test func aKeptStatementThatFailedRunsAgain() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -140,7 +132,6 @@ import Testing
     }
   }
 
-  /// One spelling for a column: the name as the statement gives it. No second way to read `Name` as `name`.
   @Test func aColumnIsReadByItsNameInItsExactCase() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -187,7 +178,6 @@ import Testing
     }
   }
 
-  /// What a body reads or does through a PRAGMA with an argument, each spelled as SQLite takes it.
   @Test(arguments: [
     "PRAGMA user_version = 3", "PRAGMA defer_foreign_keys = ON", "PRAGMA table_info(\"t\")",
     "PRAGMA table_xinfo(\"t\")", "PRAGMA table_list(\"t\")", "PRAGMA index_list(\"t\")",
@@ -245,7 +235,6 @@ import Testing
         try await db.write { tx in _ = try tx.rows(insert) }
       }
       #expect(try await count(db) == 0)
-      // RETURNING gives an INSERT rows
       let id: Int64 = try await db.write { tx in
         try #require(
           try tx.row("INSERT INTO \"t\" (\"x\") VALUES (5) RETURNING \"rowid\" AS \"id\""))["id"]
@@ -265,7 +254,6 @@ import Testing
     }
   }
 
-  /// The count is the statement's own: SQLite's keeps an earlier statement's after one that changes no row by itself.
   @Test func executeReturnsTheRowsItsStatementChanged() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -287,8 +275,6 @@ import Testing
     }
   }
 
-  /// The id of an inserted row is what RETURNING gives of that statement: its own row, each of several, none when it
-  /// inserted none, and a key that is no rowid.
   @Test func anInsertedRowsIdIsReadWithRETURNING() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -329,7 +315,6 @@ import Testing
     }
   }
 
-  /// A schema's version kept in the file's header is written and read in a write, and undone with it.
   @Test func userVersionIsWrittenInAWriteAndRolledBackWithIt() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -378,7 +363,6 @@ import Testing
       await #expect(throws: SQLiteError.writeInRead(sql: sql.text)) {
         _ = try await db.read { tx in try tx.rows(sql) }
       }
-      // a write that returns no rows is told it writes, not to call execute, which a read lacks
       let delete: SQL = "DELETE FROM \"t\""
       await #expect(throws: SQLiteError.writeInRead(sql: delete.text)) {
         _ = try await db.read { tx in try tx.rows(delete) }
@@ -404,7 +388,6 @@ import Testing
     }
   }
 
-  /// A path beginning `file:` names a file by that name in the working folder: its query is not read.
   @Test func aFileNameIsAPathNeverAURI() async throws {
     let name = "file:swift-sqlite-test-\(UUID().uuidString).db?mode=ro"
     let literal = URL(filePath: FileManager.default.currentDirectoryPath).appending(path: name).path
@@ -431,8 +414,6 @@ import Testing
     }
   }
 
-  /// Written with the schema's name and no TEMP, SQLite tells the authorizer nothing temporary is made: the write is
-  /// refused by what it wrote, and nothing of it stays, whether or not the body let the refusal out.
   @Test(arguments: [
     "CREATE TABLE temp.\"t\" (\"x\" INTEGER)", "CREATE VIEW temp.\"mine\" AS SELECT 1 AS \"x\"",
     "CREATE TRIGGER temp.\"mine\" AFTER INSERT ON \"t\" BEGIN DELETE FROM \"t\"; END",
@@ -460,7 +441,6 @@ import Testing
     }
   }
 
-  /// An open that fails after its connection ran a statement releases the connection: its file is no longer open.
   @Test func anOpenThatFailsLeavesNoFileOpen() async throws {
     try await withScratch { folder in
       let name = "read-only-\(UUID().uuidString).db"
@@ -519,7 +499,6 @@ import Testing
 }
 
 extension StatementTests {
-  /// The primary code is the kind of refusal whatever rule was broken; the extended one names the rule.
   @Test func aBrokenRulesFailureHoldsThePrimaryCodeBesideItsOwn() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

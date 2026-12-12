@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Refuses two names of the package at <folder> equal when lowercased: its targets' and products' names (Package.swift's
-# `name:` strings) and the libraries it links (module maps' `link "…"`, Package.swift's `.linkedLibrary("…"`). On macOS's case-insensitive file system a
-# target `Webp` would build libWebp.a among the -L folders, which `-lwebp` would then find instead of a system's libwebp.
+# Refuses two names of the package at <folder> (targets, products, linked libraries) equal but for case: on macOS's
+# case-insensitive file system a target `Webp` builds libWebp.a among the -L folders, which `-lwebp` then finds
+# instead of a system's libwebp.
 #   scripts/names-check.sh [folder]
 set -euo pipefail
 folder=${1:-.}
