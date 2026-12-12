@@ -39,6 +39,10 @@ let names: [String] = try await db.read { tx in
   included, until `await db.close()`.
 - `close()` returns once the file is no longer open here: the calls already made run first, a call after it throws
   `SQLiteError.closed`. A database never closed closes some time after its last reference goes.
+- Until `close()` a committed write may be in the log file (`-wal`) alone, so the database is the file and its log
+  together: a copy of the file without its log lacks those writes, a new table included. After `close()` the
+  file alone is the whole database and the log is gone. A program that ends without `close()` (a migration that
+  runs and exits) leaves the log beside the file; nothing is lost, and the next open reads both.
 - `writeWithoutForeignKeys` is a write for a migration that rebuilds a table others reference (create the new one,
   copy, DROP the old, RENAME): foreign keys are not enforced while its body runs, so the DROP deletes no child row.
   Every reference is checked before the commit, and a row left referring to nothing rolls it all back.
