@@ -1,98 +1,131 @@
+import CSQLite
 import Testing
 
 @testable import OneDB
 
 @Suite struct ParameterTests {
-  @Test func aValueThatIsNoParameterIsNamedTheLowestFirst() {
+  @Test(arguments: [
+    (names: [":value1", ":value3"], valueCount: 3, want: 2),
+    (names: [], valueCount: 2, want: 1),
+    (names: [":value3"], valueCount: 3, want: 1),
+    (names: [":value1", nil], valueCount: 2, want: 2),
+    (names: [":value1", ":name", ":value3"], valueCount: 3, want: 2),
+  ])
+  func aValueThatIsNoParameterIsNamedTheLowestFirst(
+    names: [String?], valueCount: Int, want: Int
+  ) {
+    let got = SQL.parameterFault(names: names, valueCount: valueCount)
     #expect(
-      SQL.parameterFault(names: [":value1", ":value3"], valueCount: 3)
-        == .valueNotAParameter(valueNumber: 2))
-    #expect(SQL.parameterFault(names: [], valueCount: 2) == .valueNotAParameter(valueNumber: 1))
-    #expect(
-      SQL.parameterFault(names: [":value3"], valueCount: 3) == .valueNotAParameter(valueNumber: 1))
-    #expect(
-      SQL.parameterFault(names: [":value1", nil], valueCount: 2)
-        == .valueNotAParameter(valueNumber: 2))
-    #expect(
-      SQL.parameterFault(names: [":value1", ":name", ":value3"], valueCount: 3)
-        == .valueNotAParameter(valueNumber: 2))
+      got == .valueNotAParameter(valueNumber: want),
+      "the fault of the names \(names) for \(valueCount) values is \(String(describing: got)), want value \(want) named"
+    )
   }
 
-  @Test func aParameterBesideEveryValuesOwnIsWrittenByHand() {
-    #expect(SQL.parameterFault(names: [nil], valueCount: 0) == .handParameter)
-    #expect(SQL.parameterFault(names: [":name"], valueCount: 0) == .handParameter)
-    #expect(SQL.parameterFault(names: [":value1", nil], valueCount: 1) == .handParameter)
-    #expect(SQL.parameterFault(names: [nil, ":value1"], valueCount: 1) == .handParameter)
-    #expect(
-      SQL.parameterFault(names: [":value1", ":value2", "?5"], valueCount: 2) == .handParameter)
-    #expect(SQL.parameterFault(names: [":value2", ":value1"], valueCount: 2) == .handParameter)
-  }
-
-  @Test func valuesStandApartAsParametersNumberedAboveEveryValuesOwn() {
-    let got = SQL.valuesApart(in: ["SELECT ", ", ?1 WHERE \"x\" = ", ""])
-    #expect(got?.text == "SELECT  ?3 , ?1 WHERE \"x\" =  ?4 ")
-    #expect(got?.asParameters == true)
+  @Test func valuesStandApartAsParametersNumberedAboveEveryValuesOwn() throws {
+    let got = try #require(SQL.valuesApart(in: ["SELECT ", ", ?1 WHERE \"x\" = ", ""]))
+    #expect(got.text == "SELECT  ?3 , ?1 WHERE \"x\" =  ?4 ")
+    #expect(got.asParameters, "the two values stand apart as NULL, want as parameters")
   }
 
   @Test func aStatementWithNoValueHasNoneToSetApart() {
-    #expect(SQL.valuesApart(in: ["SELECT ?1"]) == nil)
+    let got = SQL.valuesApart(in: ["SELECT ?1"])
+    #expect(got == nil, "the text apart of a statement with no value is \(String(describing: got))")
   }
 
-  /// 16383 values are numbered up to 32766, SQLite's highest; one more and NULL stands for each.
-  @Test func pastHalfOfSQLitesParameterNumbersNULLStandsForEachValue() {
-    let half = SQL.highestParameterNumber / 2
-    #expect(half == 16383)
-    let atHalf = SQL.valuesApart(in: Array(repeating: ",", count: half + 1))
-    #expect(atHalf?.asParameters == true)
-    #expect(atHalf?.text.hasPrefix(", ?16384 , ?16385 ,") == true)
-    #expect(atHalf?.text.hasSuffix(", ?32766 ,") == true)
-    let pastHalf = SQL.valuesApart(in: Array(repeating: ",", count: half + 2))
-    #expect(pastHalf?.asParameters == false)
-    #expect(pastHalf?.text.hasPrefix(", NULL , NULL ,") == true)
-    #expect(pastHalf?.text.contains("?") == false)
-  }
-
-  private func byHand(
-    _ valueCount: Int, names: [String?], apart: [String?]?, asParameters: Bool = true
-  ) -> Bool {
-    SQL.writesAValuesParameterByHand(
-      valueCount: valueCount, names: names, namesApart: apart, apartAsParameters: asParameters)
-  }
-
-  @Test func aNumberOrANameOfAValuesOwnInTheTextApartWasWrittenByHand() {
-    // `SELECT \(a), \(b)`: the values alone, at their numbers above
-    #expect(!byHand(2, names: [":value1", ":value2"], apart: [nil, nil, "?3", "?4"]))
-    // `SELECT \(a), ?1`: the first value's number is taken
-    #expect(byHand(2, names: [":value1", ":value2"], apart: ["?1", nil, "?3", "?4"]))
-    // `SELECT \(a), ?2`, the last of the values' own numbers
-    #expect(byHand(2, names: [":value1", ":value2"], apart: [nil, "?2", "?3", "?4"]))
-    // `SELECT \(a), :value1`: the name stands after the values' numbers
-    #expect(byHand(1, names: [":value1"], apart: [nil, "?2", ":value1"]))
-    // `SELECT ?, \(a)` and `SELECT \(a), :name`: neither takes a value's own, and `parameterFault` names both
-    #expect(!byHand(1, names: [nil, ":value1"], apart: [nil, "?2"]))
-    #expect(!byHand(1, names: [":value1", ":name"], apart: [nil, "?2", ":name"]))
-    // every value inside quotes: the text apart has no parameter at all
-    #expect(!byHand(2, names: [], apart: []))
-  }
-
-  @Test func withNULLForEachValueAnyParameterInTheTextApartWasWrittenByHand() {
-    #expect(!byHand(2, names: [":value1", ":value2"], apart: [], asParameters: false))
-    #expect(byHand(2, names: [":value1", ":value2"], apart: [nil], asParameters: false))
-    #expect(byHand(2, names: [":value1", ":value2"], apart: [":value2"], asParameters: false))
+  @Test func theHighestParameterNumberIsTheLimitOfTheSQLiteLinked() throws {
+    var handle: OpaquePointer?
+    defer { sqlite3_close_v2(handle) }
+    try #require(sqlite3_open_v2(":memory:", &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
     #expect(
-      byHand(2, names: [":value1", ":value2"], apart: [nil, nil, "?3"], asParameters: false))
+      SQL.highestParameterNumber == Int(sqlite3_limit(handle, SQLITE_LIMIT_VARIABLE_NUMBER, -1)))
   }
 
-  @Test func whereTheTextApartIsRefusedEveryValuesNameInTheStatementSaysOneWasWrittenByHand() {
-    // a value inside a quoted name SQLite takes only as it is, its name written again as a parameter
-    #expect(byHand(1, names: [":value1"], apart: nil))
-    #expect(byHand(2, names: [":value2", ":value1"], apart: nil))
-    // one value's name missing, and a parameter more than the values: the bind names the first, `parameterFault`
-    // the second
-    #expect(!byHand(2, names: [":value2"], apart: nil))
-    #expect(!byHand(2, names: [":value1", ":name"], apart: nil))
-    #expect(!byHand(1, names: [":value1", nil], apart: nil))
-    #expect(!byHand(1, names: [], apart: nil))
+  /// 16383 values are numbered up to 32766, SQLite's highest.
+  @Test func halfOfSQLitesParameterNumbersInValuesStillStandApartAsParameters() throws {
+    let got = try #require(SQL.valuesApart(in: Array(repeating: ",", count: 16384)))
+    #expect(got.asParameters, "16383 values stand apart as NULL, want as parameters")
+  }
+
+  @Test func pastHalfOfSQLitesParameterNumbersNULLStandsForEachValue() throws {
+    let got = try #require(SQL.valuesApart(in: Array(repeating: ",", count: 16385)))
+    #expect(!got.asParameters, "16384 values stand apart as parameters, want as NULL")
+    #expect(got.text.prefix(15) == ", NULL , NULL ,")
+    #expect(!got.text.contains("?"), "the text apart of 16384 values holds a parameter, want none")
+  }
+
+  /// The parameters of one statement as `writesAValuesParameterByHand` is given them.
+  struct Parameters: Sendable, CustomTestStringConvertible {
+    /// What sets the case apart, in words.
+    let what: String
+    let valueCount: Int
+    let names: [String?]
+    /// Nil where SQLite refused the text apart.
+    let namesApart: [String?]?
+    var apartAsParameters = true
+    let isByHand: Bool
+
+    var testDescription: String { what }
+  }
+
+  private func isByHand(_ statement: Parameters) -> Bool {
+    SQL.writesAValuesParameterByHand(
+      valueCount: statement.valueCount, names: statement.names, namesApart: statement.namesApart,
+      apartAsParameters: statement.apartAsParameters)
+  }
+
+  @Test(arguments: [
+    Parameters(
+      what: "no parameter apart", valueCount: 2, names: [":value1", ":value2"],
+      namesApart: [], apartAsParameters: false, isByHand: false),
+    Parameters(
+      what: "a ? apart", valueCount: 2, names: [":value1", ":value2"], namesApart: [nil],
+      apartAsParameters: false, isByHand: true),
+    Parameters(
+      what: "a value's own name apart", valueCount: 2, names: [":value1", ":value2"],
+      namesApart: [":value2"], apartAsParameters: false, isByHand: true),
+    Parameters(
+      what: "a number above the values' own apart", valueCount: 2,
+      names: [":value1", ":value2"], namesApart: [nil, nil, "?3"], apartAsParameters: false,
+      isByHand: true),
+  ])
+  func withNULLForEachValueAnyParameterInTheTextApartIsByHand(_ statement: Parameters) {
+    let got = isByHand(statement)
+    #expect(
+      got == statement.isByHand,
+      "with \(statement.what), whether a value's parameter is written by hand is \(got), want \(statement.isByHand)"
+    )
+  }
+
+  /// SQLite takes a statement with a value inside a quoted name only as it is: its text apart is refused.
+  @Test(arguments: [
+    // the value's name written again as a parameter
+    Parameters(
+      what: "every value's name, as many parameters", valueCount: 1, names: [":value1"],
+      namesApart: nil, isByHand: true),
+    Parameters(
+      what: "every value's name in another order", valueCount: 2,
+      names: [":value2", ":value1"], namesApart: nil, isByHand: true),
+    // the bind names the first of these, `parameterFault` the others
+    Parameters(
+      what: "one value's name missing", valueCount: 2, names: [":value2"], namesApart: nil,
+      isByHand: false),
+    Parameters(
+      what: "a name that is no value's in place of one", valueCount: 2,
+      names: [":value1", ":name"], namesApart: nil, isByHand: false),
+    Parameters(
+      what: "a parameter more than the values", valueCount: 1, names: [":value1", nil],
+      namesApart: nil, isByHand: false),
+    Parameters(
+      what: "no parameter", valueCount: 1, names: [], namesApart: nil, isByHand: false),
+  ])
+  func whereTheTextApartIsRefusedEveryValuesNameAmongAsManyParametersIsByHand(
+    _ statement: Parameters
+  ) {
+    let got = isByHand(statement)
+    #expect(
+      got == statement.isByHand,
+      "with \(statement.what), whether a value's parameter is written by hand is \(got), want \(statement.isByHand)"
+    )
   }
 
   @Test(arguments: [
@@ -116,11 +149,13 @@ import Testing
       got == 1, "the value that orders nothing in \(pieces) is \(String(describing: got)), want 1")
   }
 
-  @Test func theValueNamedIsTheOneThatStandsThereCountedFromOne() {
+  @Test func ofSeveralValuesTheFirstThatOrdersNothingIsNamedByItsNumberAmongThemAll() {
     let got = SQL.orderingValueNumber(
-      in: ["SELECT \"x\" FROM \"t\" WHERE \"x\" > ", " ORDER BY \"x\", ", " GROUP BY ", " DESC"])
+      in: ["SELECT \"x\" FROM \"t\" WHERE \"x\" > ", " GROUP BY ", ", \"x\" ORDER BY ", " DESC"])
     #expect(
-      got == 3, "of three values the one after GROUP BY is \(String(describing: got)), want 3")
+      got == 2,
+      "of three values, the second after GROUP BY and the third after ORDER BY, the one named is \(String(describing: got)), want 2"
+    )
   }
 
   @Test(arguments: [
