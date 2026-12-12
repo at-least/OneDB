@@ -5,6 +5,17 @@ import Testing
 @testable import OneDB
 
 @Suite(.timeLimit(.minutes(1))) struct TransactionTests {
+  /// No test can make the checkpoint fail once VACUUM has committed: its words, by values.
+  @Test func aCheckpointThatFailsAfterVacuumSaysTheRebuildWasCommitted() {
+    let refused = SQLiteError.failed(
+      SQLiteFailure(
+        code: 10, extendedCode: 10, message: "disk I/O error", sql: "", step: .vacuumCheckpoint))
+    #expect(
+      refused.description
+        == "SQLite failed (10): disk I/O error, in vacuum()'s copy of the rebuilt file from the log, after the rebuild was committed: a later write copies it"
+    )
+  }
+
   @Test func aThrowEndsAReadAndItsConnectionServesTheNext() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder, readers: 1)

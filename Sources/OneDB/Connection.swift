@@ -296,11 +296,15 @@ final class Connection: @unchecked Sendable {
   func vacuum() throws(SQLiteError) -> Bool {
     do throws(SQLiteError) {
       try runOwn("VACUUM")
+    } catch {
+      throw Self.naming(.vacuum, in: error)
+    }
+    do throws(SQLiteError) {
       // PASSIVE: any other kind waits, with every write queued behind it, for a read under way
       let answer = try answerOfOwn("PRAGMA wal_checkpoint(PASSIVE)")
       return answer[0] == "0" && answer[1] == answer[2]
     } catch {
-      throw Self.naming(.vacuum, in: error)
+      throw Self.naming(.vacuumCheckpoint, in: error)
     }
   }
 

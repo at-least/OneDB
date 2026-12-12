@@ -67,6 +67,10 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
     "tx.insert runs a statement that begins with INSERT or REPLACE and has no RETURNING of its own, which `S` is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
   ),
   (
+    .insertWithoutRowid(sql: "S"),
+    "`S` inserts into a WITHOUT ROWID table, which has no rowid for tx.insert to return: end the INSERT with a RETURNING of its key and read it with tx.row"
+  ),
+  (
     .noSuchColumn(column: "c", sql: "S", columns: ["a", "b"]),
     "no column `c` in the rows of `S`; its columns are `a`, `b`: name it with AS"
   ),

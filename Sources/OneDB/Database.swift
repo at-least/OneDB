@@ -317,6 +317,8 @@ public final class SQLiteWriteTx: SQLiteReadTx {
       inserted = try rows(returning, atMostOne: true, oneColumn: true)
     } catch .failed(let failure) where failure.message.hasPrefix("near \"RETURNING\"") {
       throw .notAnInsert(sql: sql.text)
+    } catch .failed(let failure) where failure.message == "no such column: rowid" {
+      throw .insertWithoutRowid(sql: sql.text)
     }
     guard let row = inserted.first else { throw .nothingInserted(sql: sql.text) }
     return try row.only()

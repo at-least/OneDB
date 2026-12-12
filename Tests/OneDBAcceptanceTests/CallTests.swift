@@ -67,13 +67,8 @@ extension StatementTests {
         #expect(found == [10])
         try tx.execute(
           "CREATE TABLE \"coded\" (\"code\" TEXT PRIMARY KEY) STRICT, WITHOUT ROWID")
-        let keyed = #expect(throws: SQLiteError.self) {
-          try tx.insert("INSERT INTO \"coded\" (\"code\") VALUES ('zh')")
-        }
-        #expect(
-          keyed?.description.hasSuffix(
-            "end the INSERT with a RETURNING of its key and read it with tx.row") == true,
-          "an insert into a WITHOUT ROWID table says: \(String(describing: keyed))")
+        let keyed: SQL = "INSERT INTO \"coded\" (\"code\") VALUES ('zh')"
+        #expect(throws: SQLiteError.insertWithoutRowid(sql: keyed.text)) { try tx.insert(keyed) }
       }
     }
   }

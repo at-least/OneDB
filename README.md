@@ -46,7 +46,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   there is no migrator.
 - `db.vacuum()` rebuilds the file to the size its rows need, after a large deletion: SQLite runs VACUUM in no
   transaction, so no body can. It returns whether the file has that size already: false while a read under way still
-  needs the log, and then a later write brings it. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
+  needs the log, and then a later write brings it. An error in that copy has the step `vacuumCheckpoint`: the rebuild
+  was committed. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
   included, until `await db.close()`.
 - `close()` returns once the file is no longer open here: the calls already made run first, a call after it throws
   `SQLiteError.closed`. A database never closed closes some time after its last reference goes.
@@ -115,6 +116,7 @@ At run time, before SQLite runs anything, a call is refused when
 - `value` or `values` is given a statement of more than one column;
 - the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values interpolated and
   no others;
+- `insert` is given an INSERT into a WITHOUT ROWID table, which has no rowid to return;
 - its text holds a NUL, an interpolated `Double` is NaN, or an interpolated `Date` lies outside the years 1601 to
   9999.
 

@@ -7,6 +7,8 @@ public enum SQLiteStep: Hashable, Sendable {
   case commit
   case foreignKeyCheck
   case vacuum
+  /// The copy of the rebuilt file from the log after `vacuum()`'s VACUUM, which was committed.
+  case vacuumCheckpoint
   case open
   /// The package's own refusal to open: its words in `SQLiteFailure.message`, the code SQLITE_MISUSE (21).
   case openCheck
@@ -19,6 +21,8 @@ public enum SQLiteStep: Hashable, Sendable {
     case .commit: "at the commit"
     case .foreignKeyCheck: "in the check of every foreign key before the commit"
     case .vacuum: "in vacuum()"
+    case .vacuumCheckpoint:
+      "in vacuum()'s copy of the rebuilt file from the log, after the rebuild was committed: a later write copies it"
     case .open, .openCheck: "while opening the file"
     }
   }
@@ -62,6 +66,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case notOneColumn(sql: String, columns: [String])
   case nothingInserted(sql: String)
   case notAnInsert(sql: String)
+  case insertWithoutRowid(sql: String)
   case notUTF8(column: String, sql: String)
   case noSuchColumn(column: String, sql: String, columns: [String])
   case ambiguousColumn(column: String, sql: String)
@@ -96,9 +101,6 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           : "")
         + (failure.message.hasPrefix("near \"SELECT\"") && failure.sql.contains(SQL.listOpening)
           ? "; if a list stands there, write it inside parentheses, as in IN (\\(ids))" : "")
-        + (failure.message == "no such column: rowid" && failure.sql.hasSuffix(SQL.returningRowid)
-          ? "; tx.insert returns a rowid, which a WITHOUT ROWID table has none of: end the INSERT with a RETURNING of its key and read it with tx.row"
-          : "")
         + (failure.message.hasPrefix("cannot VACUUM") ? "; call db.vacuum() outside any write" : "")
         + (failure.code == 6
           ? "; this statement cannot run inside a transaction, which every body is" : "")
@@ -135,6 +137,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "\(quoted(sql)) inserted no row, so tx.insert has no id to return: where inserting none is expected (OR IGNORE, ON CONFLICT DO NOTHING, INSERT … SELECT), end the statement with RETURNING and read it with tx.row, which gives nil"
     case .notAnInsert(let sql):
       "tx.insert runs a statement that begins with INSERT or REPLACE and has no RETURNING of its own, which \(quoted(sql)) is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
+    case .insertWithoutRowid(let sql):
+      "\(quoted(sql)) inserts into a WITHOUT ROWID table, which has no rowid for tx.insert to return: end the INSERT with a RETURNING of its key and read it with tx.row"
     case .noSuchColumn(let column, let sql, let columns):
       "no column \(quoted(column)) in the rows of \(quoted(sql)); its columns are \(columns.map(quoted).joined(separator: ", ")): "
         + (columns.contains { $0.hasPrefix(SQL.parameterPrefix) }
