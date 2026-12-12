@@ -113,7 +113,7 @@ import Testing
   }
 
   /// Run inline on their callers' threads, the bodies would take every thread of the pool and the unrelated task
-  /// would never start: the time limit fails it.
+  /// would never start: the wait for it runs out and throws.
   @Test func heldBodiesOccupyNoThreadOfTheCooperativePool() async throws {
     try await withScratch { folder in
       let width = ProcessInfo.processInfo.activeProcessorCount

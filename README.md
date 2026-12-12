@@ -57,9 +57,8 @@ let names: [String] = try await db.read { tx in
   plainly in the `sqlite3` program.
 - Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a deleted row's
   bytes overwritten with zeros (`secure_delete`; the log file beside the database keeps earlier pages until
-  `close()`), a ten-second wait for
-  another connection's lock before `SQLiteError.busy`. A body cannot change them; it sets only
-  `PRAGMA user_version` and `PRAGMA defer_foreign_keys`.
+  `close()`), a ten-second wait for another connection's lock before `SQLiteError.busy`. A body cannot change
+  them; it sets only `PRAGMA user_version` and `PRAGMA defer_foreign_keys`.
 - Not here, on purpose: a migrator, a query builder, record mapping, savepoints, custom SQL functions, `ATTACH`,
   temporary tables, in-memory databases, and observation: a caller that shows data another call may change reads it
   again when it wants it fresh. `PRAGMA data_version` is no shortcut for that here: SQLite counts it for each
@@ -78,8 +77,8 @@ The compiler refuses:
 - a `String` given where SQL is asked: a statement is a `SQL` value, made from a string literal (kept in a constant
   as `let q: SQL = "…"`);
 - a value of a type outside the closed set (Int64, Int, Double, Bool, String, Data, Date, SQLiteValue, an Optional of
-  one, a list `[Int64]` or `[String]`) interpolated into SQL or read from a row: the set has no way in for a type of
-  your own, which goes through its `rawValue`;
+  one) interpolated into SQL or read from a row, a list `[Int64]` or `[String]` being interpolated too: the set has
+  no way in for a type of your own, which goes through its `rawValue`;
 - `execute` inside a read;
 - `insert`: an inserted row's id is read with `RETURNING`.
 
@@ -93,10 +92,13 @@ At run time, before SQLite runs anything, a call is refused when it holds no sta
 would begin or end a transaction or change its connection (a `PRAGMA` that sets, `ATTACH`, a temporary table, view
 or trigger), when a read's statement would write, when `execute` is given a statement that returns rows or `rows` one
 that returns none, when a value was interpolated where SQLite takes no parameter (inside quotes, or in a name's
-place), and when the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values
-interpolated and no others. After the statement ran, a call is refused when `row` finds a second row, when a column
-read does not hold the type asked for (the error names the column and the SQL), and when a TEXT value is not UTF-8
-(its bytes are read as `Data` through `CAST(… AS BLOB)`).
+place), when the statement has a parameter written by hand (`?`, `?1`, `:name`: its parameters are the values
+interpolated and no others), and when its text holds a NUL, an interpolated `Double` is NaN or an interpolated
+`Date` lies outside the years 1601 to 9999. After the statement ran, a call is refused when `row` finds a second
+row, when a table, view or trigger written `temp.name` turned out temporary (its write commits nothing), when a
+column read is no column of the result or the name of several, or does not hold the type asked for (the error names
+the column and the SQL), and when a TEXT value is not UTF-8 (its bytes are read as `Data` through
+`CAST(… AS BLOB)`).
 
 ## Update SQLite
 

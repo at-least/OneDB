@@ -3,8 +3,8 @@ public final class SQLiteDatabase: Sendable {
   private let readers: Lane
 
   /// Opens (creating it if needed) the file at `path` in WAL mode, with four reader connections and a wait of ten
-  /// seconds for another connection's lock before `SQLiteError.busy`; foreign keys are enforced and each commit is
-  /// synced (Package.swift's defines). Blocks the caller while it opens; refuses `:memory:`, the empty path, a path
+  /// seconds for another connection's lock before `SQLiteError.busy`; foreign keys are enforced (Package.swift's define) and
+  /// each commit is synced (SQLite's default). Blocks the caller while it opens; refuses `:memory:`, the empty path, a path
   /// holding a NUL, a file this process may not write and a file that cannot be put in WAL mode.
   public convenience init(path: String) throws(SQLiteError) {
     try self.init(path: path, readers: 4, busyTimeout: .seconds(10))

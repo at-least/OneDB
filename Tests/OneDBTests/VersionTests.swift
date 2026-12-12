@@ -1,5 +1,4 @@
 import CSQLite
-import OneDB
 import Testing
 
 @Suite struct VersionTests {

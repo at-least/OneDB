@@ -15,7 +15,7 @@ let package = Package(
         .define("SQLITE_THREADSAFE", to: "2"),
         // a double-quoted string is an identifier, never a string literal: a misspelt column is an error
         .define("SQLITE_DQS", to: "0"),
-        // the one place that turns foreign key enforcement on; each commit is synced by SQLite's own default, FULL
+        // every connection opens enforcing foreign keys; each commit is synced by SQLite's own default, FULL
         .define("SQLITE_DEFAULT_FOREIGN_KEYS", to: "1"),
         // SQLITE_USE_URI stays undefined, which leaves URI filenames off: defined 0, compile_options says "USE_URI"
         .define("SQLITE_OMIT_DEPRECATED"),

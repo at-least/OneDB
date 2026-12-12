@@ -150,12 +150,12 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "a body may not change its connection: \(quoted(sql)); it sets only PRAGMA user_version and PRAGMA defer_foreign_keys, and keeps its data in the file's own tables (no ATTACH, nothing temporary); to rebuild a table others refer to with foreign keys off, call db.writeWithoutForeignKeys"
     case .nulInSQL(let sql):
       "the SQL holds a NUL character, where SQLite would stop reading: \(quoted(sql)); interpolate such a value as \\(value)"
-    case .notANumber(let sql, let value):
-      "the interpolated value \(SQL.parameter(value)) of \(quoted(sql)) is a Double that is NaN, which SQLite stores as NULL: interpolate nil, or a number"
+    case .notANumber(let sql, let valueNumber):
+      "the interpolated value \(SQL.parameter(valueNumber)) of \(quoted(sql)) is a Double that is NaN, which SQLite stores as NULL: interpolate nil, or a number"
     case .handParameter(let sql):
       "\(quoted(sql)) has a parameter written by hand: write each value where it goes as \\(value), never ?, ?1 or :name"
-    case .valueNotAParameter(let sql, let value):
-      "the interpolated value \(SQL.parameter(value)) of \(quoted(sql)) stands inside quotes or a comment, where it is text and no parameter: join it in SQL, as in LIKE '%' || \\(value) || '%'"
+    case .valueNotAParameter(let sql, let valueNumber):
+      "the interpolated value \(SQL.parameter(valueNumber)) of \(quoted(sql)) stands inside quotes or a comment, where it is text and no parameter: join it in SQL, as in LIKE '%' || \\(value) || '%'"
     case .wrongCall(let sql, let returnsRows):
       returnsRows
         ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row, not tx.execute"
@@ -173,8 +173,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       found == .null
         ? "column \(quoted(column)) of \(quoted(sql)) is NULL: read it as \(wanted)?"
         : "column \(quoted(column)) of \(quoted(sql)) holds \(found.shown), which does not read as \(wanted)\(wanted.hasPrefix("Date") ? " (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC)" : ""): read it as the type it holds, or convert it in the SQL"
-    case .dateOutOfRange(let date, let sql, let value):
-      "the interpolated value \(SQL.parameter(value)) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
+    case .dateOutOfRange(let date, let sql, let valueNumber):
+      "the interpolated value \(SQL.parameter(valueNumber)) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
     case .closed:
       "the database was closed before this call: call close() after the last call, or open the file again with SQLiteDatabase(path:)"
     case .transactionEnded:
