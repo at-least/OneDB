@@ -9,7 +9,7 @@ in WAL mode, owned by the package and never handed out. It carries its own SQLit
 ## Use
 
 ```swift
-.package(url: "git@github.com:newlix/swift-onedb.git", branch: "main")   // product "OneDB"; tag 0.2.0 still names it "SQLite"
+.package(url: "git@github.com:newlix/swift-onedb.git", exact: "0.3.0")   // product "OneDB"
 
 import OneDB
 
