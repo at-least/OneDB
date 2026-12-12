@@ -19,23 +19,34 @@ try await db.write { tx in
   try tx.execute("UPDATE \"stories\" SET \"name\" = \(name) WHERE \"id\" = \(id)")
 }
 
-let made: Int64? = try await db.write { tx in
-  try tx.row("INSERT INTO \"stories\" (\"name\", \"made_at\") VALUES (\(name), \(Date())) RETURNING \"id\"")?["id"]
+let made: Int64 = try await db.write { tx in
+  try tx.insert("INSERT INTO \"stories\" (\"name\", \"made_at\") VALUES (\(name), \(Date()))")
 }
 
 let names: [String] = try await db.read { tx in
-  try tx.rows("SELECT \"name\" FROM \"stories\" WHERE \"id\" IN (\(ids)) ORDER BY \"id\"").map { try $0["name"] }
+  try tx.values("SELECT \"name\" FROM \"stories\" WHERE \"id\" IN (\(ids)) ORDER BY \"id\"")
+}
+
+let story: (name: String, made: Date)? = try await db.read { tx in
+  try tx.row("SELECT \"name\", \"made_at\" FROM \"stories\" WHERE \"id\" = \(id)").map {
+    (try $0["name"], try $0["made_at"])
+  }
 }
 ```
 
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
-  called. Inside it: `execute` (returns the count of rows its statement changed), `rows`, `row`. An inserted row's
-  id is read with `RETURNING`, through `row`: nil when the statement inserted none.
-- `read` is one snapshot, taken when the body starts. Reads run side by side. Inside it: `rows`, `row`.
+  called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
+  one row its INSERT made, read with a `RETURNING rowid` it adds; an INSERT that may insert none is run with `row`
+  and a RETURNING of its own, which gives nil), and everything a read has.
+- `read` is one snapshot, taken when the body starts. Reads run side by side. Inside it: `rows` and `row` (at most
+  one row, a second refused), `values` and `value` for a statement of one column (`value` is nil for no row and for
+  NULL), and `prepare`, which checks a statement against the schema and runs nothing: what a test that prepares
+  every statement of a program calls.
 - The schema's version is kept in `PRAGMA user_version`, read and written inside the write that makes the change:
   there is no migrator.
 - `db.vacuum()` rebuilds the file to the size its rows need, after a large deletion: SQLite runs VACUUM in no
-  transaction, so no body can. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
+  transaction, so no body can. It returns whether the file has that size already: false while a read under way still
+  needs the log, and then a later write brings it. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
   included, until `await db.close()`.
 - `close()` returns once the file is no longer open here: the calls already made run first, a call after it throws
   `SQLiteError.closed`. A database never closed closes some time after its last reference goes.
@@ -63,7 +74,7 @@ let names: [String] = try await db.read { tx in
 - Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a deleted row's
   bytes overwritten with zeros (`secure_delete`; the log file beside the database keeps earlier pages until
   `close()`), a ten-second wait for another connection's lock before `SQLiteError.busy`. A body cannot change
-  them; it sets only `PRAGMA user_version` and `PRAGMA defer_foreign_keys`.
+  them; it sets only `PRAGMA user_version`.
 - Not here, on purpose: a migrator, a query builder, record mapping, savepoints, custom SQL functions, `ATTACH`,
   temporary tables, in-memory databases, and observation: a caller that shows data another call may change reads it
   again when it wants it fresh. `PRAGMA data_version` is no shortcut for that here: SQLite counts it for each
@@ -84,8 +95,7 @@ The compiler refuses:
 - a value of a type outside the closed set (Int64, Int, Double, Bool, String, Data, Date, SQLiteValue, an Optional of
   one) interpolated into SQL or read from a row, a list `[Int64]`, `[Int]` or `[String]` being interpolated too: the set has
   no way in for a type of your own, which goes through its `rawValue`;
-- `execute` inside a read;
-- `insert`: an inserted row's id is read with `RETURNING`.
+- `execute` or `insert` inside a read.
 
 Each of these is a planted file in the tests that must not compile.
 
@@ -100,7 +110,9 @@ At run time, before SQLite runs anything, a call is refused when
   view or trigger);
 - a read's statement would write;
 - `execute` is given a statement that returns rows, or `rows` one that returns none;
-- a value was interpolated where SQLite takes no parameter (inside quotes, or in a name's place);
+- a value was interpolated where SQLite takes no parameter (inside quotes, or in a name's place), or right after
+  `ORDER BY` or `GROUP BY`, where it would be a constant that orders nothing;
+- `value` or `values` is given a statement of more than one column;
 - the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values interpolated and
   no others;
 - its text holds a NUL, an interpolated `Double` is NaN, or an interpolated `Date` lies outside the years 1601 to
@@ -108,7 +120,7 @@ At run time, before SQLite runs anything, a call is refused when
 
 After the statement ran, a call is refused when
 
-- `row` finds a second row;
+- `row`, `value` or `insert` finds a second row, or `insert` none;
 - a table, view or trigger written `temp.name` turned out temporary (its write commits nothing);
 - a column read is no column of the result or the name of several, or does not hold the type asked for (the error
   names the column and the SQL);

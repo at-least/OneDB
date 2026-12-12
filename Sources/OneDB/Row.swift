@@ -69,15 +69,36 @@ public struct SQLiteRow: Sendable {
   public subscript<T>(_ name: String) -> T { fatalError("unavailable") }
 
   private func value<T: SQLiteConvertible>(_ name: String) throws(SQLiteError) -> T {
-    let value = values[try columns.position(of: name)]
+    try value(at: try columns.position(of: name), named: name)
+  }
+
+  private func optional<T: SQLiteConvertible>(_ name: String) throws(SQLiteError) -> T? {
+    try optional(at: try columns.position(of: name), named: name)
+  }
+
+  /// Of a row with one column.
+  func only<T: SQLiteConvertible>() throws(SQLiteError) -> T {
+    try value(at: 0, named: columns.names[0])
+  }
+
+  func onlyOptional<T: SQLiteConvertible>() throws(SQLiteError) -> T? {
+    try optional(at: 0, named: columns.names[0])
+  }
+
+  private func value<T: SQLiteConvertible>(at position: Int, named name: String)
+    throws(SQLiteError) -> T
+  {
+    let value = values[position]
     guard let typed = T(sqliteValue: value) else {
       throw .mismatch(column: name, sql: columns.sql, wanted: T.sqliteTypeName, found: value)
     }
     return typed
   }
 
-  private func optional<T: SQLiteConvertible>(_ name: String) throws(SQLiteError) -> T? {
-    let value = values[try columns.position(of: name)]
+  private func optional<T: SQLiteConvertible>(at position: Int, named name: String)
+    throws(SQLiteError) -> T?
+  {
+    let value = values[position]
     if value == .null { return nil }
     guard let typed = T(sqliteValue: value) else {
       throw .mismatch(column: name, sql: columns.sql, wanted: T.sqliteTypeName + "?", found: value)

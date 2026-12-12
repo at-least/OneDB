@@ -1,0 +1,298 @@
+import Foundation
+import OneDB
+import TestSupport
+import Testing
+
+extension StatementTests {
+  @Test func insertReturnsTheIdOfItsOwnRowNotItsTriggers() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute(
+          "CREATE TABLE \"named\" (\"id\" INTEGER PRIMARY KEY, \"name\" TEXT NOT NULL UNIQUE) STRICT"
+        )
+        try tx.execute("CREATE TABLE \"log\" (\"id\" INTEGER PRIMARY KEY, \"x\" TEXT) STRICT")
+        try tx.execute(
+          "CREATE TRIGGER \"logged\" AFTER INSERT ON \"named\" BEGIN INSERT INTO \"log\" (\"id\", \"x\") VALUES (NEW.\"id\" + 100, NEW.\"name\"); END"
+        )
+        #expect(try tx.insert("INSERT INTO \"named\" (\"name\") VALUES (\("a"))") == 1)
+        #expect(
+          try tx.insert("INSERT INTO \"named\" (\"name\") VALUES (\("b")) -- the second") == 2)
+        let logged: [Int64] = try tx.values("SELECT \"id\" FROM \"log\" ORDER BY \"id\"")
+        #expect(logged == [101, 102])
+      }
+    }
+  }
+
+  @Test func anInsertThatInsertedNoRowOrSeveralIsRefusedByInsert() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"named\" (\"name\" TEXT NOT NULL UNIQUE) STRICT")
+        try tx.insert("INSERT INTO \"named\" (\"name\") VALUES ('a')")
+        let ignored: SQL = "INSERT OR IGNORE INTO \"named\" (\"name\") VALUES (\("a"))"
+        let none = #expect(throws: SQLiteError.nothingInserted(sql: ignored.text)) {
+          try tx.insert(ignored)
+        }
+        #expect(
+          none?.description.hasSuffix(
+            "end the statement with RETURNING and read it with tx.row, which gives nil") == true)
+        let several = #expect(throws: SQLiteError.self) {
+          try tx.insert("INSERT INTO \"named\" (\"name\") VALUES ('b'), ('c')")
+        }
+        guard case .severalRows = several else {
+          Issue.record(
+            "an insert of two rows threw \(String(describing: several)), want severalRows")
+          return
+        }
+      }
+    }
+  }
+
+  @Test func insertRefusesAStatementThatIsNoPlainInsertAndRunsNothingOfIt() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (10)")
+        let update: SQL = "UPDATE \"t\" SET \"x\" = \(11)"
+        let refused = #expect(throws: SQLiteError.notAnInsert(sql: update.text)) {
+          try tx.insert(update)
+        }
+        #expect(
+          refused?.description.hasSuffix(
+            "run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING") == true)
+        let own: SQL = "INSERT INTO \"t\" (\"x\") VALUES (12) RETURNING \"x\""
+        #expect(throws: SQLiteError.notAnInsert(sql: own.text)) { try tx.insert(own) }
+        let found: [Int64] = try tx.values("SELECT \"x\" FROM \"t\"")
+        #expect(found == [10])
+        try tx.execute(
+          "CREATE TABLE \"coded\" (\"code\" TEXT PRIMARY KEY) STRICT, WITHOUT ROWID")
+        let keyed = #expect(throws: SQLiteError.self) {
+          try tx.insert("INSERT INTO \"coded\" (\"code\") VALUES ('zh')")
+        }
+        #expect(
+          keyed?.description.hasSuffix(
+            "end the INSERT with a RETURNING of its key and read it with tx.row") == true,
+          "an insert into a WITHOUT ROWID table says: \(String(describing: keyed))")
+      }
+    }
+  }
+
+  @Test func valueIsNilForNoRowAndForNULLAndRefusesASecondRowOrColumn() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (4), (5)")
+        let largest: Int64? = try tx.value("SELECT max(\"x\") FROM \"t\"")
+        #expect(largest == 5)
+        let absent: Int64? = try tx.value("SELECT \"x\" FROM \"t\" WHERE \"x\" = \(9)")
+        #expect(absent == nil)
+        let null: String? = try tx.value("SELECT NULL")
+        #expect(null == nil)
+        #expect(throws: SQLiteError.severalRows(sql: "SELECT \"x\" FROM \"t\"")) {
+          let x: Int64? = try tx.value("SELECT \"x\" FROM \"t\"")
+          return x
+        }
+        let two: SQL = "SELECT \"x\", \"x\" + 1 AS \"next\" FROM \"t\" WHERE \"x\" = 9"
+        let wide = #expect(throws: SQLiteError.notOneColumn(sql: two.text, columns: ["x", "next"]))
+        {
+          let x: Int64? = try tx.value(two)
+          return x
+        }
+        #expect(
+          wide?.description.hasSuffix(
+            "select the one column, or read the rows with tx.row or tx.rows") == true)
+        let text = #expect(throws: SQLiteError.self) {
+          let x: String? = try tx.value("SELECT max(\"x\") AS \"m\" FROM \"t\"")
+          return x
+        }
+        guard case .mismatch(column: "m", _, wanted: "String?", found: .integer(5)) = text else {
+          Issue.record(
+            "an INTEGER read as a String threw \(String(describing: text)), want mismatch")
+          return
+        }
+      }
+    }
+  }
+
+  @Test func valuesReadOneColumnAndANULLOnlyIntoOptionals() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"maybe\" (\"n\" INTEGER) STRICT")
+        try tx.execute("INSERT INTO \"maybe\" (\"n\") VALUES (1), (NULL), (3)")
+      }
+      let all: SQL = "SELECT \"n\" FROM \"maybe\" ORDER BY \"rowid\""
+      let optionals: [Int64?] = try await db.read { tx in try tx.values(all) }
+      #expect(optionals == [1, nil, 3])
+      let present: [Int] = try await db.read { tx in
+        try tx.values("SELECT \"n\" FROM \"maybe\" WHERE \"n\" IS NOT NULL ORDER BY \"n\"")
+      }
+      #expect(present == [1, 3])
+      let none: [String] = try await db.read { tx in
+        try tx.values("SELECT \"n\" FROM \"maybe\" WHERE \"n\" = 9")
+      }
+      #expect(none == [])
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.read { tx in
+          let values: [Int64] = try tx.values(all)
+          return values
+        }
+      }
+      guard case .mismatch(column: "n", _, wanted: "Int64", found: .null) = refused else {
+        Issue.record(
+          "a NULL read into [Int64] threw \(String(describing: refused)), want mismatch")
+        return
+      }
+      await #expect(
+        throws: SQLiteError.notOneColumn(
+          sql: "SELECT \"n\", \"n\" FROM \"maybe\" WHERE \"n\" = 9", columns: ["n", "n"])
+      ) {
+        try await db.read { tx in
+          let values: [Int64] = try tx.values("SELECT \"n\", \"n\" FROM \"maybe\" WHERE \"n\" = 9")
+          return values
+        }
+      }
+    }
+  }
+
+  @Test func prepareRefusesWhatACallWouldBeforeRunningAndRunsNothing() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.prepare("INSERT INTO \"t\" (\"x\") VALUES (\(1))")
+        try tx.prepare("DELETE FROM \"t\"")
+        let missing = #expect(throws: SQLiteError.self) {
+          try tx.prepare("SELECT \"missing\" FROM \"t\" WHERE \"x\" = \(1)")
+        }
+        guard case .failed(let failure) = missing else {
+          Issue.record(
+            "preparing a column the schema lacks threw \(String(describing: missing)), want .failed"
+          )
+          return
+        }
+        #expect(failure.message.hasPrefix("no such column: \"missing\""))
+        let byHand: SQL = "SELECT \"x\" FROM \"t\" WHERE \"x\" = \(1) OR \"x\" = ?"
+        #expect(throws: SQLiteError.handParameter(sql: byHand.text)) { try tx.prepare(byHand) }
+        let two: SQL = "SELECT 1; SELECT 2"
+        #expect(throws: SQLiteError.severalStatements(sql: two.text)) { try tx.prepare(two) }
+        #expect(throws: SQLiteError.transactionControl(sql: "COMMIT")) { try tx.prepare("COMMIT") }
+      }
+      #expect(try await count(db) == 0)
+      try await db.read { tx in try tx.prepare("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
+      #expect(try await count(db) == 0)
+    }
+  }
+
+  @Test func prepareChecksAgainstTheSchemaAsItStandsNow() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let reading: SQL = "SELECT \"x\" FROM \"t\" WHERE \"x\" = \(1)"
+      try await db.write { tx in
+        try tx.prepare(reading)
+        try tx.execute("ALTER TABLE \"t\" RENAME COLUMN \"x\" TO \"y\"")
+        let refused = #expect(throws: SQLiteError.self) { try tx.prepare(reading) }
+        guard case .failed(let failure) = refused else {
+          Issue.record(
+            "preparing a statement of a column renamed since threw \(String(describing: refused)), want .failed"
+          )
+          return
+        }
+        #expect(failure.message.hasPrefix("no such column: \"x\""))
+      }
+    }
+  }
+
+  @Test(arguments: ["ORDER BY", "order by", "GROUP BY", "ORDER\n  BY", "WHERE 1 = 1 ORDER BY"])
+  func aValueWhereOrderByOrGroupByTakesAColumnIsRefusedWithItsFix(_ clause: String) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let column = "x"
+      let sql: SQL = "SELECT \"x\" FROM \"t\" \(sql: SQL(trusted: clause)) \(column)"
+      let refused = await #expect(
+        throws: SQLiteError.valueOrdersNothing(sql: sql.text, valueNumber: 1)
+      ) {
+        try await db.read { tx in try tx.rows(sql) }
+      }
+      #expect(
+        refused?.description.hasSuffix(
+          "write a column's name as \\(identifier:), and a direction or an expression in the SQL itself"
+        ) == true)
+      await #expect(throws: SQLiteError.valueOrdersNothing(sql: sql.text, valueNumber: 1)) {
+        try await db.read { tx in try tx.prepare(sql) }
+      }
+    }
+  }
+
+  @Test func aValueElsewhereInAnOrderedStatementIsBound() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3), (1), (2)")
+        let found: [Int64] = try tx.values(
+          "SELECT \"x\" FROM \"t\" WHERE \"x\" > \(1) ORDER BY \(identifier: "x") DESC LIMIT \(5)")
+        #expect(found == [3, 2])
+        let pinnedFirst: [Int64] = try tx.values(
+          "SELECT \"x\" FROM \"t\" ORDER BY \(2) = \"x\" DESC, \"x\"")
+        #expect(pinnedFirst == [2, 1, 3])
+        let quoted: SQL = "SELECT 'a ORDER BY \("x")' AS \"x\""
+        #expect(throws: SQLiteError.valueNotAParameter(sql: quoted.text, valueNumber: 1)) {
+          try tx.rows(quoted)
+        }
+        let window: SQL =
+          "SELECT row_number() OVER (PARTITION BY \("x")) AS \"n\" FROM \"t\""
+        #expect(throws: SQLiteError.valueOrdersNothing(sql: window.text, valueNumber: 1)) {
+          try tx.rows(window)
+        }
+      }
+    }
+  }
+
+  @Test func theWordsOfARefusalSayWhichValueAndWhatToChange() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let nan = await #expect(throws: SQLiteError.self) {
+        try await db.read { tx in try tx.rows("SELECT \(1) AS \"a\", \(Double.nan) AS \"b\"") }
+      }
+      #expect(nan?.description.hasPrefix("interpolated value 2 (shown as :value2) of ") == true)
+      let nul = await #expect(throws: SQLiteError.self) {
+        try await db.read { tx in try tx.rows(SQL(trusted: "SELECT 1 AS \"a\0\"")) }
+      }
+      #expect(
+        nul?.description.hasSuffix(
+          "the NUL came in the literal, in SQL(trusted:) or in \\(identifier:): a text that may hold one is interpolated as \\(value)"
+        ) == true, "a NUL in the SQL says: \(String(describing: nul))")
+      let setting = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute("PRAGMA defer_foreign_keys = ON") }
+      }
+      let words = setting?.description ?? ""
+      #expect(
+        words.hasPrefix(
+          "this statement would change a setting the package fixes, or keep data outside the file: `PRAGMA defer_foreign_keys = ON`; a body sets only PRAGMA user_version, "
+        ), "a refused setting says: \(words)")
+    }
+  }
+}
+
+extension TransactionTests {
+  @Test func vacuumSaysWhetherTheFileHasItsNewSizeAlready() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      let reading = Latch()
+      let read = Task {
+        try await db.read { tx in
+          _ = try tx.rows("SELECT \"x\" FROM \"t\"")
+          try reading.hold()
+        }
+      }
+      try await reading.waitEntered()
+      let whileRead = try await db.vacuum()
+      reading.release()
+      try await read.value
+      #expect(
+        !whileRead, "a read under way still needed the log, so the file waits for a later write")
+      #expect(try await db.vacuum())
+    }
+  }
+}

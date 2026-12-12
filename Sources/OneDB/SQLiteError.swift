@@ -64,7 +64,7 @@ public struct SQLiteForeignKeyViolation: Hashable, Sendable {
 
 /// Everything this package throws. A body's own errors pass through `read` and `write` as they are.
 public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, LocalizedError {
-  /// SQLITE_BUSY: another connection held the lock past the busy timeout.
+  /// SQLITE_BUSY: another connection held the lock for the whole wait of ten seconds.
   case busy(SQLiteFailure)
   /// SQLITE_CONSTRAINT and its extended codes: a NOT NULL, CHECK, UNIQUE, PRIMARY KEY, FOREIGN KEY or trigger refusal.
   case constraint(SQLiteFailure)
@@ -88,11 +88,20 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// The interpolated value numbered `valueNumber` (from 1) is no parameter where it stands: inside a quoted string or a
   /// comment it is text.
   case valueNotAParameter(sql: String, valueNumber: Int)
+  /// The interpolated value numbered `valueNumber` (from 1) stands where ORDER BY or GROUP BY begins its list: bound,
+  /// it is a constant, which orders nothing.
+  case valueOrdersNothing(sql: String, valueNumber: Int)
   /// `execute` was given a statement that returns rows, or `rows` or `row` one that returns none.
   case wrongCall(sql: String, returnsRows: Bool)
   case writeInRead(sql: String)
-  /// `row` found a second row.
+  /// `row`, `value` or `insert` found a second row.
   case severalRows(sql: String)
+  /// `value` or `values` was given a statement whose rows have more than one column.
+  case notOneColumn(sql: String, columns: [String])
+  /// `insert`'s statement inserted no row.
+  case nothingInserted(sql: String)
+  /// `insert` was given a statement that does not begin with INSERT or REPLACE, or that has a RETURNING of its own.
+  case notAnInsert(sql: String)
   /// A TEXT value of the result is not UTF-8: no String holds its bytes as they are.
   case notUTF8(column: String, sql: String)
   case noSuchColumn(column: String, sql: String, columns: [String])
@@ -113,8 +122,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// `writeWithoutForeignKeys`'s body left rows referring to rows that are not there; nothing was committed. The
   /// first hundred are listed.
   case foreignKeyViolations([SQLiteForeignKeyViolation])
-  /// The file could not be opened: SQLite's own answer (no folder, no permission, no database, a lock held past the
-  /// busy timeout), or the package's, with the step `openCheck` and its words in `message` (a path that names no
+  /// The file could not be opened: SQLite's own answer (no folder, no permission, no database, a lock held for the whole
+  /// wait), or the package's, with the step `openCheck` and its words in `message` (a path that names no
   /// file, a file this process may not write, a file that will not go into WAL).
   case cannotOpen(path: String, SQLiteFailure)
 
@@ -123,11 +132,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     switch self {
     case .busy(let failure):
       failure.step == .beginWrite
-        ? "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock past the busy timeout: call again, or end that connection's transaction"
-        : "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock past the busy timeout"
+        ? "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock for the whole wait of ten seconds: call again, or end that connection's transaction"
+        : "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock for the whole wait of ten seconds"
     case .constraint(let failure):
       failure.step == .commit
-        ? "SQLite refused the commit of this write by a constraint (\(failure.extendedCode)): \(failure.message); a row is left referring to a row that is not there, and nothing was committed"
+        ? "SQLite refused the commit of this write by a constraint (\(failure.extendedCode)): \(failure.message); a row is left referring to a row that is not there, and nothing was committed: insert the row referred to, or delete the row that refers, before the body returns"
         : "SQLite refused by a constraint (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql))"
     case .failed(let failure):
       "SQLite failed (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql))"
@@ -140,6 +149,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           : "")
         + (failure.message.hasPrefix("near \"SELECT\"") && failure.sql.contains(SQL.listOpening)
           ? "; if a list stands there, write it inside parentheses, as in IN (\\(ids))" : "")
+        + (failure.message == "no such column: rowid" && failure.sql.hasSuffix(SQL.returningRowid)
+          ? "; tx.insert returns a rowid, which a WITHOUT ROWID table has none of: end the INSERT with a RETURNING of its key and read it with tx.row"
+          : "")
         + (failure.message.hasPrefix("cannot VACUUM") ? "; call db.vacuum() outside any write" : "")
         + (failure.code == 6
           ? "; this statement cannot run inside a transaction, which every body is" : "")
@@ -150,24 +162,32 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .transactionControl(let sql):
       "a body may not begin, commit, roll back or make a savepoint: \(quoted(sql)); the transaction ends with the body, and a throw rolls it back"
     case .connectionSetting(let sql):
-      "a body may not change its connection: \(quoted(sql)); it sets only PRAGMA user_version and PRAGMA defer_foreign_keys, and keeps its data in the file's own tables (no ATTACH, nothing temporary); to rebuild a table others refer to with foreign keys off, call db.writeWithoutForeignKeys"
+      "this statement would change a setting the package fixes, or keep data outside the file: \(quoted(sql)); a body sets only PRAGMA user_version, and keeps its data in the file's own tables (no ATTACH, nothing temporary); to rebuild a table others refer to with foreign keys off, call db.writeWithoutForeignKeys"
     case .nulInSQL(let sql):
-      "the SQL holds a NUL character, where SQLite would stop reading: \(quoted(sql)); interpolate such a value as \\(value)"
+      "the SQL holds a NUL character, where SQLite would stop reading: \(quoted(sql)); the NUL came in the literal, in SQL(trusted:) or in \\(identifier:): a text that may hold one is interpolated as \\(value)"
     case .notANumber(let sql, let valueNumber):
-      "the interpolated value \(SQL.parameter(valueNumber)) of \(quoted(sql)) is a Double that is NaN, which SQLite stores as NULL: interpolate nil, or a number"
+      "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is a Double that is NaN, which SQLite stores as NULL: interpolate nil, or a number"
     case .handParameter(let sql):
       "\(quoted(sql)) has a parameter written by hand: write each value where it goes as \\(value), never ?, ?1 or :name"
     case .valueNotAParameter(let sql, let valueNumber):
-      "the interpolated value \(SQL.parameter(valueNumber)) of \(quoted(sql)) stands inside quotes or a comment, where it is text and no parameter: join it in SQL, as in LIKE '%' || \\(value) || '%'"
+      "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) stands inside quotes or a comment, where it is text and no parameter: join it in SQL, as in LIKE '%' || \\(value) || '%'"
+    case .valueOrdersNothing(let sql, let valueNumber):
+      "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) stands where ORDER BY or GROUP BY takes a column, and a value there is a constant that orders nothing: write a column's name as \\(identifier:), and a direction or an expression in the SQL itself"
     case .wrongCall(let sql, let returnsRows):
       returnsRows
-        ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row, not tx.execute"
+        ? "\(quoted(sql)) returns rows: read them with tx.rows or tx.row (one column with tx.values or tx.value), not tx.execute"
         : "\(quoted(sql)) returns no rows: run it with tx.execute inside db.write, not tx.rows or tx.row"
     case .writeInRead(let sql): "\(quoted(sql)) writes: run it inside db.write, not db.read"
     case .notUTF8(let column, let sql):
       "column \(quoted(column)) of \(quoted(sql)) holds TEXT that is not UTF-8, which a String would hold changed: select its bytes with CAST(… AS BLOB) and read them as Data"
     case .severalRows(let sql):
-      "\(quoted(sql)) returned more than one row to tx.row: make it select one (a key, or ORDER BY … LIMIT 1), or read tx.rows"
+      "\(quoted(sql)) returned more than one row where one is read (tx.row, tx.value, tx.insert): make it give one (a key, or ORDER BY … LIMIT 1), or read tx.rows or tx.values"
+    case .notOneColumn(let sql, let columns):
+      "\(quoted(sql)) returns \(columns.count) columns (\(columns.map(quoted).joined(separator: ", "))) to tx.value or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
+    case .nothingInserted(let sql):
+      "\(quoted(sql)) inserted no row, so tx.insert has no id to return: where inserting none is expected (OR IGNORE, ON CONFLICT DO NOTHING, INSERT … SELECT), end the statement with RETURNING and read it with tx.row, which gives nil"
+    case .notAnInsert(let sql):
+      "tx.insert runs a statement that begins with INSERT or REPLACE and has no RETURNING of its own, which \(quoted(sql)) is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
     case .noSuchColumn(let column, let sql, let columns):
       "no column \(quoted(column)) in the rows of \(quoted(sql)); its columns are \(columns.map(quoted).joined(separator: ", ")): "
         + (columns.contains { $0.hasPrefix(SQL.parameterPrefix) }
@@ -180,16 +200,16 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         ? "column \(quoted(column)) of \(quoted(sql)) is NULL: read it as \(wanted)?"
         : "column \(quoted(column)) of \(quoted(sql)) holds \(found.shown), which does not read as \(wanted)\(wanted.hasPrefix("Date") ? " (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC)" : ""): read it as the type it holds, or convert it in the SQL"
     case .dateOutOfRange(let date, let sql, let valueNumber):
-      "the interpolated value \(SQL.parameter(valueNumber)) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
+      "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
     case .closed:
       "the database was closed before this call: call close() after the last call, or open the file again with SQLiteDatabase(path:)"
     case .transactionEnded:
       "this transaction value was used after its body returned: use it only inside the body it was given to"
     case .rolledBack(let sql):
       sql.map {
-        "SQLite rolled this transaction back after an earlier error, so \(quoted($0)) was not run: let the error end the body"
+        "SQLite rolled this transaction back after an earlier error, so \(quoted($0)) was not run: do not catch that error inside the body, or throw it again"
       }
-        ?? "SQLite rolled this transaction back after an error the body caught, so nothing was committed: let the error end the body"
+        ?? "SQLite rolled this transaction back after an error the body caught, so nothing was committed: do not catch that error inside the body, or throw it again"
     case .foreignKeyViolations(let violations):
       "rows refer to rows that are not there, so nothing was committed: "
         + violations.map {
@@ -203,7 +223,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.message)"
       } else if failure.code == 5 {
-        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection holds its lock for longer than the busy timeout"
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection holds its lock for longer than the wait of ten seconds: end the program that has the file open, or open again"
       } else {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
       }

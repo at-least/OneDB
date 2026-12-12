@@ -106,6 +106,10 @@ import Testing
         #expect(failure.sql == "")
         let words = SQLiteError.constraint(failure).description
         #expect(words.hasPrefix("SQLite refused the commit of this write by a constraint (787)"))
+        #expect(
+          words.hasSuffix(
+            "insert the row referred to, or delete the row that refers, before the body returns"),
+          "it says: \(words)")
         #expect(!words.contains("`COMMIT`"))
       }
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)") }
@@ -179,7 +183,6 @@ import Testing
     try await withScratch { folder in
       let db = try await family(folder)
       try await db.write { tx in
-        try tx.execute("PRAGMA defer_foreign_keys = ON")
         try rebuildParents(tx, copying: true)
       }
       // why the other write exists: the DROP ran the child's ON DELETE CASCADE
@@ -224,54 +227,6 @@ import Testing
     }
   }
 
-  @Test func aStatementKeptUnderDeferredForeignKeysIsNotUsedWithoutThemNorTheOtherWay() async throws
-  {
-    try await withScratch { folder in
-      let db = try await freshDatabase(folder)
-      let emptying: SQL = "DELETE FROM \"nodes\" WHERE \"id\" >= \(0)"
-      @Sendable func fill(_ tx: SQLiteWriteTx) throws {
-        try tx.execute("INSERT INTO \"nodes\" (\"id\", \"parent\") VALUES (1, NULL), (2, 1)")
-      }
-      try await db.write { tx in
-        try tx.execute(
-          "CREATE TABLE \"nodes\" (\"id\" INTEGER PRIMARY KEY, \"parent\" INTEGER REFERENCES \"nodes\" (\"id\") ON DELETE RESTRICT) STRICT"
-        )
-        try fill(tx)
-      }
-      let refusedAtOnce = await #expect(throws: SQLiteError.self) {
-        try await db.write { tx in try tx.execute(emptying) }
-      }
-      guard case .constraint = refusedAtOnce else {
-        Issue.record(
-          "the delete of a referenced row with nothing deferred threw \(String(describing: refusedAtOnce)), want .constraint"
-        )
-        return
-      }
-      try await db.write { tx in
-        try tx.execute("PRAGMA defer_foreign_keys = ON")
-        try tx.execute(emptying)
-        try fill(tx)
-      }
-      let refusedAgain = await #expect(throws: SQLiteError.self) {
-        try await db.write { tx in try tx.execute(emptying) }
-      }
-      guard case .constraint = refusedAgain else {
-        Issue.record(
-          "the delete of a referenced row after a write that deferred threw \(String(describing: refusedAgain)), want .constraint"
-        )
-        return
-      }
-      try await db.write { tx in
-        try tx.execute("PRAGMA defer_foreign_keys = ON")
-        try tx.execute(emptying)
-        try fill(tx)
-      }
-      await #expect(throws: SQLiteError.self) {
-        try await db.write { tx in try tx.execute(emptying) }
-      }
-    }
-  }
-
   @Test func vacuumGivesBackTheSpaceOfDeletedRowsAndKeepsTheRest() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "test.db").path
@@ -294,7 +249,7 @@ import Testing
         try await db.write { tx in try tx.execute("VACUUM") }
       }
       #expect(refused?.description.hasSuffix("; call db.vacuum() outside any write") == true)
-      try await db.vacuum()
+      #expect(try await db.vacuum(), "no read was under way, so the file has its new size")
       let rebuilt = try size()
       #expect(rebuilt < 100_000, "the file still holds the deleted rows' pages: \(rebuilt) bytes")
       let kept: [Int64] = try await db.read { tx in

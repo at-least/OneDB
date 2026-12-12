@@ -147,6 +147,11 @@ private final class Anchor {}
         "\\(sql:) takes a SQL value, not a String: declare the part as `let part: SQL"
       ),
       (
+        "an insert in a read",
+        "_ = try await db.read { tx in try tx.insert(\"INSERT INTO t (x) VALUES (1)\") }",
+        "'SQLiteReadTx' has no member 'insert'"
+      ),
+      (
         "an execute in a read",
         "_ = try await db.read { tx in try tx.execute(\"DELETE FROM t\") }",
         "'SQLiteReadTx' has no member 'execute'"
@@ -163,15 +168,41 @@ private final class Anchor {}
         "read it into one of them and convert (an enum's or an id's init(rawValue:))"
       ),
       (
-        "an insert asked for its rowid",
+        "a String given to insert",
+        "let sql = \"INSERT INTO t (x) VALUES (\" + String(1) + \")\"\n_ = try await db.write { tx in try tx.insert(sql) }",
+        "SQL is a string literal at the call, each value written in it as \\(value)"
+      ),
+      (
+        "a String given to value",
+        "let sql = \"SELECT \" + String(1)\n_ = try await db.read { tx in let n: Int64? = try tx.value(sql); return n }",
+        "SQL is a string literal at the call, each value written in it as \\(value)"
+      ),
+      (
+        "a String given to prepare",
+        "let sql = \"SELECT \" + String(1)\n_ = try await db.read { tx in try tx.prepare(sql) }",
+        "SQL is a string literal at the call, each value written in it as \\(value)"
+      ),
+      (
+        "a value read as a type outside the closed set",
         """
-        _ = try await db.write { tx in
-          if try tx.rows("SELECT 1 AS x").isEmpty { return nil as Int64? }
-          let id = try tx.insert("INSERT INTO t (x) VALUES (1)")
-          return id
+        enum Lane: String { case draft }
+        _ = try await db.read { tx in
+          let lane: Lane? = try tx.value("SELECT 'draft' AS lane")
+          return lane == .draft
         }
         """,
-        "there is no insert: end the INSERT with RETURNING and read the row"
+        "read it into an Optional of one of them and convert (an enum's or an id's init(rawValue:))"
+      ),
+      (
+        "values read as a type outside the closed set",
+        """
+        enum Lane: String { case draft }
+        _ = try await db.read { tx in
+          let lanes: [Lane] = try tx.values("SELECT 'draft' AS lane")
+          return lanes.count
+        }
+        """,
+        "read them into one of those and convert (an enum's or an id's init(rawValue:))"
       ),
       (
         "a String made SQL through the literal's initializer",
@@ -193,6 +224,14 @@ private final class Anchor {}
           let kept: SQL = "SELECT 1 AS x"
           let value: SQLiteValue = try await db.read { tx in try tx.rows(kept)[0]["x"] }
           _ = try await db.writeWithoutForeignKeys { tx in try tx.row("SELECT \\(value) AS x") }
+          let ids: [Int64] = try await db.write { tx in
+            let id = try tx.insert("INSERT INTO t (x) VALUES (1)")
+            try tx.prepare("SELECT x FROM t WHERE x = \\(id)")
+            let n: Int? = try tx.value("SELECT count(*) FROM t")
+            let found: [Int64?] = try tx.values("SELECT x FROM t LIMIT \\(literal: n ?? 0)")
+            return found.compactMap { $0 }
+          }
+          _ = ids
           let part: SQL = "x = \\(1)"
           let version = 3
           _ = try await db.read { tx in try tx.rows("SELECT 1 AS x WHERE \\(sql: part) LIMIT \\(literal: version)") }

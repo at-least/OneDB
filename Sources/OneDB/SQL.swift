@@ -33,6 +33,25 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   static func parameter(_ number: Int) -> String { "\(parameterPrefix)\(number)" }
   static let listOpening = "SELECT \"value\" FROM json_each("
 
+  /// The number of the first value that is the whole first term of an ORDER BY, GROUP BY or PARTITION BY: bound, it
+  /// is a constant, which orders nothing, and no column's name or number. A value that begins an expression there
+  /// (`ORDER BY \(pinned) = "id" DESC`) is none; a later term is not looked at.
+  static func orderingValue(in pieces: [String]) -> Int? {
+    pieces.indices.dropLast().first { i in
+      let before = pieces[i].split(whereSeparator: \.isWhitespace).suffix(2).map { $0.uppercased() }
+      guard before.count == 2, before[1] == "BY",
+        ["ORDER", "GROUP", "PARTITION"].contains(where: before[0].hasSuffix)
+      else { return false }
+      let after = pieces[i + 1].drop(while: \.isWhitespace)
+      guard let next = after.first else { return true }
+      if next == "," || next == ")" || next == ";" { return true }
+      let word = after.prefix { $0.isLetter }.uppercased()
+      return ["ASC", "DESC", "COLLATE", "NULLS", "LIMIT"].contains(word)
+    }.map { $0 + 1 }
+  }
+
+  static let returningRowid = "\nRETURNING rowid AS \"rowid\""
+
   enum ParameterFault: Equatable {
     case valueNotAParameter(valueNumber: Int)
     case handParameter

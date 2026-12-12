@@ -1,3 +1,5 @@
+import Foundation
+
 public final class SQLiteDatabase: Sendable {
   private let writer: Lane
   private let readers: Lane
@@ -97,13 +99,13 @@ public final class SQLiteDatabase: Sendable {
   /// Reads go on beside it and it waits for none. The file has its new size once the log has been copied into it,
   /// which is done before this returns unless a read under way still needs the log: then at a later write. The log
   /// file beside it (`-wal`) is not made smaller, by this or by anything while the database is open: it keeps the
-  /// size of the largest write since, and goes at `close()`.
-  public func vacuum() async throws {
+  /// size of the largest write since, and goes at `close()`. Returns whether the file has its new size already.
+  @discardableResult
+  public func vacuum() async throws -> Bool {
     try await writer.perform { connection in
       try connection.control("VACUUM", during: .vacuum)
-      // the rebuilt pages are in the log until a checkpoint. PASSIVE: any other kind waits, with every write queued
-      // behind it, for a read under way
-      _ = try connection.pragma("PRAGMA wal_checkpoint(PASSIVE)", during: .vacuum)
+      // the rebuilt pages are in the log until a checkpoint
+      return try connection.checkpointCopiesWholeLog(during: .vacuum)
     }
   }
 
@@ -112,7 +114,6 @@ public final class SQLiteDatabase: Sendable {
   ) throws -> T {
     try connection.control("BEGIN IMMEDIATE", during: .beginWrite)
     let notes = WriteNotes()
-    defer { if notes.setsDeferral { connection.forgetKept() } }
     let tx = SQLiteWriteTx(connection, notes: notes)
     do {
       let value = try run(body, with: tx)
@@ -156,8 +157,7 @@ public final class SQLiteDatabase: Sendable {
   public func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) throws -> T) async throws -> T {
     try await readers.perform { connection in
       try connection.control("BEGIN DEFERRED", during: .beginRead)
-      // no notes: a read makes nothing temporary, and a deferral its statement set ends with its transaction on a
-      // connection that writes nothing
+      // no notes: a read makes nothing temporary
       let tx = SQLiteReadTx(connection, notes: nil)
       do {
         // a deferred BEGIN takes no snapshot until the first read: read now, so the snapshot is the body's start
@@ -188,18 +188,13 @@ public final class SQLiteDatabase: Sendable {
 
 final class WriteNotes {
   var madeTemporary: String?
-  /// SQLite decides while it parses a statement whether a foreign key's RESTRICT acts at once or at the commit, by
-  /// `PRAGMA defer_foreign_keys` as it stands then. Setting it makes SQLite parse every statement again; the end of
-  /// the transaction, which sets it back, does not: a statement kept from a write that deferred would defer in every
-  /// later one, so the kept statements are dropped when such a write ends.
-  var setsDeferral = false
 }
 
 /// A read's access to its snapshot, given only to `read`'s body (and, as `SQLiteWriteTx`, to `write`'s). It is not
 /// Sendable, so it cannot be captured by a Task, and it refuses every use once its body has returned.
 public class SQLiteReadTx {
   private var connection: Connection?
-  /// Nil in a read: `rows` and `row` pass `readOnly` by it.
+  /// Nil in a read: every call that returns rows passes `readOnly` by it.
   fileprivate let notes: WriteNotes?
 
   fileprivate init(_ connection: Connection, notes: WriteNotes?) {
@@ -219,7 +214,7 @@ public class SQLiteReadTx {
   public func rows(_ sql: SQL) throws(SQLiteError) -> [SQLiteRow] {
     try connection(for: sql.text).rows(
       sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: notes == nil, atMostOne: false,
-      notes: notes)
+      oneColumn: false)
   }
 
   /// The one row of a statement that returns at most one, or nil; a second row is refused (`severalRows`), never
@@ -227,8 +222,78 @@ public class SQLiteReadTx {
   public func row(_ sql: SQL) throws(SQLiteError) -> SQLiteRow? {
     try connection(for: sql.text).rows(
       sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: notes == nil, atMostOne: true,
-      notes: notes
+      oneColumn: false
     ).first
+  }
+
+  /// The one value of a statement that returns one column and at most one row, as the type the place it is read
+  /// into asks for: nil when there is no row and when the value is NULL. A second row is refused (`severalRows`)
+  /// and so is a second column (`notOneColumn`).
+  public func value(_ sql: SQL) throws(SQLiteError) -> Int64? { try one(sql) }
+  public func value(_ sql: SQL) throws(SQLiteError) -> Int? { try one(sql) }
+  public func value(_ sql: SQL) throws(SQLiteError) -> Double? { try one(sql) }
+  public func value(_ sql: SQL) throws(SQLiteError) -> Bool? { try one(sql) }
+  public func value(_ sql: SQL) throws(SQLiteError) -> String? { try one(sql) }
+  public func value(_ sql: SQL) throws(SQLiteError) -> Data? { try one(sql) }
+  public func value(_ sql: SQL) throws(SQLiteError) -> Date? { try one(sql) }
+
+  /// The value of every row of a statement that returns one column; a second column is refused (`notOneColumn`).
+  /// Read into an array of Optionals, a NULL is nil; into any other, a NULL is refused (`mismatch`).
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Int64] { try column(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Int] { try column(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Double] { try column(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Bool] { try column(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [String] { try column(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Data] { try column(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Date] { try column(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Int64?] { try optionalColumn(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Int?] { try optionalColumn(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Double?] { try optionalColumn(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Bool?] { try optionalColumn(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [String?] { try optionalColumn(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Data?] { try optionalColumn(sql) }
+  public func values(_ sql: SQL) throws(SQLiteError) -> [Date?] { try optionalColumn(sql) }
+
+  /// Any other type: refused where it is written, with the fix.
+  @available(
+    *, unavailable,
+    message:
+      "a value is read as Int64, Int, Double, Bool, String, Data or Date: read it into an Optional of one of them and convert (an enum's or an id's init(rawValue:)); a column of unknown type is read through tx.row as SQLiteValue"
+  )
+  public func value<T>(_ sql: SQL) throws(SQLiteError) -> T { fatalError("unavailable") }
+
+  /// Any other type: refused where it is written, with the fix.
+  @available(
+    *, unavailable,
+    message:
+      "values are read as an array of Int64, Int, Double, Bool, String, Data or Date, or of an Optional of one: read them into one of those and convert (an enum's or an id's init(rawValue:))"
+  )
+  public func values<T>(_ sql: SQL) throws(SQLiteError) -> T { fatalError("unavailable") }
+
+  fileprivate func oneColumn(_ sql: SQL, atMostOne: Bool) throws(SQLiteError) -> [SQLiteRow] {
+    try connection(for: sql.text).rows(
+      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: notes == nil,
+      atMostOne: atMostOne, oneColumn: true)
+  }
+
+  private func one<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> T? {
+    try oneColumn(sql, atMostOne: true).first?.onlyOptional()
+  }
+
+  private func column<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> [T] {
+    try oneColumn(sql, atMostOne: false).map { row throws(SQLiteError) in try row.only() }
+  }
+
+  private func optionalColumn<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> [T?] {
+    try oneColumn(sql, atMostOne: false).map { row throws(SQLiteError) in try row.onlyOptional() }
+  }
+
+  /// Checks one statement as a call would before SQLite runs it, and runs nothing: its tables and columns are
+  /// resolved against the schema as it stands in this transaction, and every refusal a call makes before running
+  /// is made here, but those its values alone show (a NaN, a Date outside its years) and those that depend on the call
+  /// (`execute` for rows, a write in a read). For a test that prepares every statement of a program, the ones no test runs included.
+  public func prepare(_ sql: SQL) throws(SQLiteError) {
+    try connection(for: sql.text).check(sql.text, pieces: sql.pieces)
   }
 
   /// A String is no statement. Without this, swiftc says only that a String is no SQL, and `SQL(trusted:)` is the
@@ -240,14 +305,35 @@ public class SQLiteReadTx {
   )
   public func rows(_ sql: String) throws(SQLiteError) -> [SQLiteRow] { fatalError("unavailable") }
 
-  /// A String is no statement. Without this, swiftc says only that a String is no SQL, and `SQL(trusted:)` is the
-  /// nearest thing that builds.
   @available(
     *, unavailable,
     message:
       "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
   )
   public func row(_ sql: String) throws(SQLiteError) -> SQLiteRow? { fatalError("unavailable") }
+
+  @available(
+    *, unavailable,
+    message:
+      "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
+  )
+  @_disfavoredOverload
+  public func value<T>(_ sql: String) throws(SQLiteError) -> T { fatalError("unavailable") }
+
+  @available(
+    *, unavailable,
+    message:
+      "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
+  )
+  @_disfavoredOverload
+  public func values<T>(_ sql: String) throws(SQLiteError) -> T { fatalError("unavailable") }
+
+  @available(
+    *, unavailable,
+    message:
+      "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
+  )
+  public func prepare(_ sql: String) throws(SQLiteError) { fatalError("unavailable") }
 }
 
 /// A write's access to its transaction, given only to `write`'s body.
@@ -257,17 +343,34 @@ public final class SQLiteWriteTx: SQLiteReadTx {
   }
 
   /// Runs one statement that returns no rows; the rows it changed itself (a trigger's and a cascade's not counted;
-  /// 0 for a statement that is no INSERT, UPDATE or DELETE). The id of an inserted row is read with RETURNING,
-  /// through `row`: `try tx.row("INSERT … RETURNING \"id\"")?["id"]`, nil when the statement inserted none (read
-  /// into an Optional, a column that is NULL is nil too).
+  /// 0 for a statement that is no INSERT, UPDATE or DELETE).
   @discardableResult
   public func execute(_ sql: SQL) throws(SQLiteError) -> Int {
     try connection(for: sql.text).execute(
       sql.text, binding: sql.binds, pieces: sql.pieces, notes: notes)
   }
 
-  /// A String is no statement. Without this, swiftc says only that a String is no SQL, and `SQL(trusted:)` is the
-  /// nearest thing that builds.
+  /// Runs one INSERT of one row and returns the row's id: the statement, which begins with INSERT or REPLACE and
+  /// has no RETURNING, is given `RETURNING rowid`, so the id is the statement's own, never a trigger's or an earlier
+  /// insert's; an error's SQL shows it so. An INSERT that inserted no row (OR IGNORE, ON
+  /// CONFLICT DO NOTHING, a SELECT that gave none) is refused (`nothingInserted`) and one that inserted several
+  /// (`severalRows`): such a one is run with `row` or `rows` and a RETURNING of its own.
+  @discardableResult
+  public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 {
+    let opening = sql.pieces[0].drop(while: \.isWhitespace).prefix { $0.isLetter }.uppercased()
+    guard opening == "INSERT" || opening == "REPLACE" else { throw .notAnInsert(sql: sql.text) }
+    // on a new line: the statement may end in a `--` comment
+    let returning: SQL = "\(sql: sql)\(sql: SQL(trusted: SQL.returningRowid))"
+    let inserted: [SQLiteRow]
+    do throws(SQLiteError) {
+      inserted = try oneColumn(returning, atMostOne: true)
+    } catch .failed(let failure) where failure.message.hasPrefix("near \"RETURNING\"") {
+      throw .notAnInsert(sql: sql.text)
+    }
+    guard let row = inserted.first else { throw .nothingInserted(sql: sql.text) }
+    return try row.only()
+  }
+
   @available(
     *, unavailable,
     message:
@@ -275,12 +378,10 @@ public final class SQLiteWriteTx: SQLiteReadTx {
   )
   public func execute(_ sql: String) throws(SQLiteError) -> Int { fatalError("unavailable") }
 
-  /// Not offered. Without this, swiftc says of a body that calls it only that its result does not fit, at another
-  /// line.
   @available(
     *, unavailable,
     message:
-      "there is no insert: end the INSERT with RETURNING and read the row, as in try tx.row(…)?[…] (nil when no row was inserted)"
+      "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
   )
-  public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 { fatalError("unavailable") }
+  public func insert(_ sql: String) throws(SQLiteError) -> Int64 { fatalError("unavailable") }
 }

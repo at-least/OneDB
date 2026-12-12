@@ -179,7 +179,7 @@ import Testing
   }
 
   @Test(arguments: [
-    "PRAGMA user_version = 3", "PRAGMA defer_foreign_keys = ON", "PRAGMA table_info(\"t\")",
+    "PRAGMA user_version = 3", "PRAGMA defer_foreign_keys", "PRAGMA table_info(\"t\")",
     "PRAGMA table_xinfo(\"t\")", "PRAGMA table_list(\"t\")", "PRAGMA index_list(\"t\")",
     "PRAGMA index_info(\"i\")", "PRAGMA index_xinfo(\"i\")", "PRAGMA foreign_key_list(\"t\")",
     "PRAGMA foreign_key_check(\"t\")", "PRAGMA integrity_check(1)", "PRAGMA quick_check(1)",

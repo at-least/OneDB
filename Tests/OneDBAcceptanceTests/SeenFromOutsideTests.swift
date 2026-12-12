@@ -125,7 +125,8 @@ extension StatementTests {
   @Test(arguments: [
     "PRAGMA query_only = ON", "PRAGMA foreign_keys = OFF", "PRAGMA journal_mode = DELETE",
     "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA busy_timeout = 0", "PRAGMA wal_checkpoint(TRUNCATE)",
-    "PRAGMA temp.user_version = 4", "ATTACH DATABASE 'other.db' AS \"other\"",
+    "PRAGMA temp.user_version = 4", "PRAGMA defer_foreign_keys = ON",
+    "ATTACH DATABASE 'other.db' AS \"other\"",
     "CREATE TEMP TABLE \"mine\" (\"x\" INTEGER)", "CREATE TABLE temp.\"mine\" (\"x\" INTEGER)",
     "CREATE TEMP VIEW \"mine\" AS SELECT 1 AS \"x\"",
     "CREATE TEMP TRIGGER \"mine\" AFTER INSERT ON \"t\" BEGIN DELETE FROM \"t\"; END",
@@ -152,24 +153,26 @@ extension StatementTests {
         let attached = try tx.rows("PRAGMA database_list").map { try $0["name"] as String }
         let temporary = try tx.rows("SELECT \"name\" FROM sqlite_temp_schema").count
         let version: Int64? = try tx.row("PRAGMA temp.user_version")?["user_version"]
+        let deferred: Int64? = try tx.value("PRAGMA defer_foreign_keys")
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
         return
-          "\(keys ?? -1) \(locking ?? "") \(timeout ?? -1) \(journal ?? "") \(readOnly ?? -1) \(attached) \(temporary) \(version ?? -1)"
+          "\(keys ?? -1) \(locking ?? "") \(timeout ?? -1) \(journal ?? "") \(readOnly ?? -1) \(attached) \(temporary) \(version ?? -1) \(deferred ?? -1)"
       }
       // reading sqlite_temp_schema is what lists "temp"
-      #expect(after == "1 normal 10000 wal 0 [\"main\", \"temp\"] 0 0")
+      #expect(after == "1 normal 10000 wal 0 [\"main\", \"temp\"] 0 0 0")
     }
   }
 }
 
 extension StatementTests {
-  @Test func nothingOfARefusedCallsSecondStatementActsNotEvenWhatABodyMaySet() async throws {
+  /// SQLite sets this PRAGMA while it parses, whatever becomes of the statement after.
+  @Test func nothingOfARefusedCallsSecondStatementActsNotEvenWhatActsAtItsParse() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let deferred: Int64? = try await db.write { tx in
         let behind: SQL = "SELECT 1 AS \"x\"; PRAGMA defer_foreign_keys = ON"
         #expect(throws: SQLiteError.severalStatements(sql: behind.text)) { _ = try tx.rows(behind) }
-        return try tx.row("PRAGMA defer_foreign_keys")?["defer_foreign_keys"]
+        return try tx.value("PRAGMA defer_foreign_keys")
       }
       #expect(deferred == 0)
     }
