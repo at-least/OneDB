@@ -1,0 +1,194 @@
+import Foundation
+import OneDB
+import TestSupport
+import Testing
+
+private let wordsOfEachRefusal: [(SQLiteError, String)] = [
+  (.noStatement(sql: "  "), "no statement in `  `: give the call one SQL statement"),
+  (
+    .severalStatements(sql: "A; B"),
+    "more than one statement in one call: `A; B`; call tx.execute once per statement"
+  ),
+  (
+    .transactionControl(sql: "COMMIT"),
+    "a body may not begin, commit, roll back or make a savepoint: `COMMIT`; the transaction ends with the body, and a throw rolls it back"
+  ),
+  (
+    .connectionSetting(sql: "S"),
+    "this statement would change a setting the package fixes, or keep data outside the file: `S`; a body sets only PRAGMA user_version, and keeps its data in the file's own tables (no ATTACH, nothing temporary); to rebuild a table others refer to with foreign keys off, call db.writeWithoutForeignKeys"
+  ),
+  (
+    .nulInSQL(sql: "S"),
+    "the SQL holds a NUL character, where SQLite would stop reading: `S`; the NUL came in the literal, in SQL(trusted:) or in \\(identifier:): a text that may hold one is interpolated as \\(value)"
+  ),
+  (
+    .notANumber(sql: "S", valueNumber: 2),
+    "interpolated value 2 (shown as :value2) of `S` is a Double that is NaN, which SQLite stores as NULL: interpolate nil, or a number"
+  ),
+  (
+    .handParameter(sql: "S"),
+    "`S` has a parameter written by hand: write each value where it goes as \\(value), never ?, ?1 or :name"
+  ),
+  (
+    .valueNotAParameter(sql: "S", valueNumber: 3),
+    "interpolated value 3 (shown as :value3) of `S` stands inside quotes or a comment, where it is text and no parameter: join it in SQL, as in LIKE '%' || \\(value) || '%'"
+  ),
+  (
+    .valueOrdersNothing(sql: "S", valueNumber: 1),
+    "interpolated value 1 (shown as :value1) of `S` stands where ORDER BY or GROUP BY takes a column, and a value there is a constant that orders nothing: write a column's name as \\(identifier:), and a direction or an expression in the SQL itself"
+  ),
+  (
+    .wrongCall(sql: "S", returnsRows: true),
+    "`S` returns rows: read them with tx.rows or tx.row (one column with tx.values or tx.value), not tx.execute"
+  ),
+  (
+    .wrongCall(sql: "S", returnsRows: false),
+    "`S` returns no rows: run it with tx.execute inside db.write, not tx.rows or tx.row"
+  ),
+  (.writeInRead(sql: "S"), "`S` writes: run it inside db.write, not db.read"),
+  (
+    .notUTF8(column: "c", sql: "S"),
+    "column `c` of `S` holds TEXT that is not UTF-8, which a String would hold changed: select its bytes with CAST(… AS BLOB) and read them as Data"
+  ),
+  (
+    .severalRows(sql: "S"),
+    "`S` returned more than one row where one is read (tx.row, tx.value, tx.insert): make it give one (a key, or ORDER BY … LIMIT 1), or read tx.rows or tx.values"
+  ),
+  (
+    .notOneColumn(sql: "S", columns: ["a", "b"]),
+    "`S` returns 2 columns (`a`, `b`) to tx.value or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
+  ),
+  (
+    .nothingInserted(sql: "S"),
+    "`S` inserted no row, so tx.insert has no id to return: where inserting none is expected (OR IGNORE, ON CONFLICT DO NOTHING, INSERT … SELECT), end the statement with RETURNING and read it with tx.row, which gives nil"
+  ),
+  (
+    .notAnInsert(sql: "S"),
+    "tx.insert runs a statement that begins with INSERT or REPLACE and has no RETURNING of its own, which `S` is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
+  ),
+  (
+    .noSuchColumn(column: "c", sql: "S", columns: ["a", "b"]),
+    "no column `c` in the rows of `S`; its columns are `a`, `b`: name it with AS"
+  ),
+  (
+    .noSuchColumn(column: "c", sql: "S", columns: [":value1"]),
+    "no column `c` in the rows of `S`; its columns are `:value1`: a value stands where a column's name is wanted, so write the name as \\(identifier:)"
+  ),
+  (
+    .ambiguousColumn(column: "c", sql: "S"),
+    "column `c` appears more than once in the rows of `S`: give each its own name with AS"
+  ),
+  (
+    .mismatch(column: "c", sql: "S", wanted: "Int64", found: .null),
+    "column `c` of `S` is NULL: read it as Int64?"
+  ),
+  (
+    .mismatch(column: "c", sql: "S", wanted: "Int64", found: .text("x")),
+    "column `c` of `S` holds TEXT 'x', which does not read as Int64: read it as the type it holds, or convert it in the SQL"
+  ),
+  (
+    .mismatch(column: "c", sql: "S", wanted: "Int", found: .real(2.5)),
+    "column `c` of `S` holds REAL 2.5, which does not read as Int: read it as the type it holds, or convert it in the SQL"
+  ),
+  (
+    .mismatch(column: "c", sql: "S", wanted: "String", found: .blob(Data([0, 1, 2]))),
+    "column `c` of `S` holds a BLOB of 3 bytes, which does not read as String: read it as the type it holds, or convert it in the SQL"
+  ),
+  (
+    .mismatch(column: "c", sql: "S", wanted: "Date?", found: .integer(5)),
+    "column `c` of `S` holds INTEGER 5, which does not read as Date? (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC): read it as the type it holds, or convert it in the SQL"
+  ),
+  (
+    .dateOutOfRange(
+      Date(timeIntervalSinceReferenceDate: 252_423_993_600), sql: "S", valueNumber: 2),
+    "interpolated value 2 (shown as :value2) of `S` is the Date 252423993600.0 s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
+  ),
+  (
+    .transactionEnded,
+    "this transaction value was used after its body returned: use it only inside the body it was given to"
+  ),
+  (
+    .rolledBack(sql: "S"),
+    "SQLite rolled this transaction back after an earlier error, so `S` was not run: do not catch that error inside the body, or throw it again"
+  ),
+  (
+    .rolledBack(sql: nil),
+    "SQLite rolled this transaction back after an error the body caught, so nothing was committed: do not catch that error inside the body, or throw it again"
+  ),
+]
+
+@Suite struct WordsTests {
+  @Test(arguments: wordsOfEachRefusal)
+  func aRefusalSaysWhatIsWrongAndItsFix(_ refusal: SQLiteError, _ words: String) {
+    #expect(refusal.description == words)
+  }
+
+  @Test func aSyntaxErrorAtASelectWithNoListIsNotToldOfLists() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.read { tx in try tx.rows("SELECT 1 AS \"x\" SELECT 2") }
+      }
+      let words = refused?.description ?? ""
+      #expect(
+        words
+          == "SQLite failed (1): near \"SELECT\": syntax error, for `SELECT 1 AS \"x\" SELECT 2`",
+        "a syntax error at a SELECT in a statement with no list says: \(words)")
+    }
+  }
+
+  @Test func aRowidReadFromATableWithoutOneIsNotToldOfInsert() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in
+          try tx.execute("CREATE TABLE \"coded\" (\"code\" TEXT PRIMARY KEY) STRICT, WITHOUT ROWID")
+          return try tx.rows("SELECT rowid FROM \"coded\"")
+        }
+      }
+      let words = refused?.description ?? ""
+      #expect(
+        words == "SQLite failed (1): no such column: rowid, for `SELECT rowid FROM \"coded\"`",
+        "a rowid read by a statement tx.insert did not make says: \(words)")
+    }
+  }
+
+  @Test func aFileSQLiteCannotOpenIsToldWhatAFileNeeds() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "no-such-folder/test.db").path
+      let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      let words = refused?.description ?? ""
+      #expect(
+        words
+          == "SQLite cannot open `\(path)` (14): unable to open database file; its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database",
+        "a file in a folder that is not there says: \(words)")
+    }
+  }
+
+  @Test func aPathHoldingANULIsToldToNameAFile() async throws {
+    let path = "short\0.db"
+    let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+    let words = refused?.description ?? ""
+    #expect(
+      words
+        == "cannot open `\(path)`: the path holds a NUL character: give the path of a file on disk",
+      "a path holding a NUL says: \(words)")
+  }
+
+  @Test func aFailureOfTheCheckOfForeignKeysSaysItCameFromThatCheck() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.writeWithoutForeignKeys { tx in
+          try tx.execute("CREATE TABLE \"p\" (\"a\" INTEGER) STRICT")
+          try tx.execute("CREATE TABLE \"c\" (\"a\" INTEGER REFERENCES \"p\" (\"a\")) STRICT")
+          try tx.execute("INSERT INTO \"c\" (\"a\") VALUES (1)")
+        }
+      }
+      let words = refused?.description ?? ""
+      #expect(
+        words.hasSuffix(", in the check of every foreign key before the commit"),
+        "a reference that cannot be checked says: \(words)")
+    }
+  }
+}

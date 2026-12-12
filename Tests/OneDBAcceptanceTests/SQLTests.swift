@@ -325,6 +325,18 @@ extension SQLTests {
     }
   }
 
+  @Test func aListOfIntFindsEachOfItsValues() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let ids: [Int] = [3, 1, 99]
+      let found: [Int64] = try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")
+        return try tx.values("SELECT \"x\" FROM \"t\" WHERE \"x\" IN (\(ids)) ORDER BY \"x\"")
+      }
+      #expect(found == [1, 3])
+    }
+  }
+
   @Test func aListWrittenOutsideParenthesesIsToldToStandInThem() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

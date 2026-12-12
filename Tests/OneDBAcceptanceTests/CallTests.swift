@@ -248,6 +248,70 @@ extension StatementTests {
     }
   }
 
+  @Test(arguments: [
+    "REPLACE INTO \"keyed\" (\"k\") VALUES (7)", "insert into \"keyed\" (\"k\") VALUES (7)",
+    "\n  INSERT INTO \"keyed\" (\"k\") VALUES (7)", "Replace Into \"keyed\" (\"k\") VALUES (7)",
+  ])
+  func insertTakesAStatementThatOpensWithInsertOrReplaceInAnyCaseAfterBlanks(_ statement: String)
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let id = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"keyed\" (\"k\" INTEGER PRIMARY KEY) STRICT")
+        return try tx.insert(SQL(trusted: statement))
+      }
+      #expect(id == 7, "the id tx.insert returned for `\(statement)`")
+    }
+  }
+
+  @Test func aReadMayNotWriteThroughValueOrValuesEither() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "INSERT INTO \"t\" (\"x\") VALUES (1) RETURNING \"x\""
+      await #expect(throws: SQLiteError.writeInRead(sql: sql.text)) {
+        try await db.read { tx in
+          let x: Int64? = try tx.value(sql)
+          return x
+        }
+      }
+      await #expect(throws: SQLiteError.writeInRead(sql: sql.text)) {
+        try await db.read { tx in
+          let xs: [Int64] = try tx.values(sql)
+          return xs
+        }
+      }
+      #expect(try await count(db) == 0)
+    }
+  }
+
+  @Test(arguments: [
+    ", \"x\"", ";", " ASC", " DESC", " desc", " COLLATE NOCASE", " NULLS LAST", " LIMIT 1",
+  ])
+  func aValueThatIsTheWholeFirstTermOfAnOrderingIsRefusedWhateverFollowsIt(_ following: String)
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let column = "x"
+      let sql: SQL = "SELECT \"x\" FROM \"t\" ORDER BY \(column)\(sql: SQL(trusted: following))"
+      await #expect(throws: SQLiteError.valueOrdersNothing(sql: sql.text, valueNumber: 1)) {
+        try await db.read { tx in try tx.rows(sql) }
+      }
+    }
+  }
+
+  @Test func aValueInACommentAfterOrderByIsToldItIsNoParameter() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let column = "x"
+      let sql: SQL = "SELECT \"x\" FROM \"t\" -- ORDER BY \(column)"
+      await #expect(throws: SQLiteError.valueNotAParameter(sql: sql.text, valueNumber: 1)) {
+        try await db.read { tx in try tx.rows(sql) }
+      }
+    }
+  }
+
   @Test func theWordsOfARefusalSayWhichValueAndWhatToChange() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

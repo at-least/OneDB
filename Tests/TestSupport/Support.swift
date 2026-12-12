@@ -99,6 +99,24 @@ public func offPool(
   }
 }
 
+/// Tasks started on it (`Task(executorPreference:)`) run one at a time, each from its start to its first wait, in the
+/// order started: the call a task makes first thing is queued before the one a later task makes. Without it no
+/// test could say which of two tasks called first.
+public final class CallOrder: TaskExecutor {
+  private let queue = DispatchQueue(label: "calls in order")
+  public init() {}
+
+  public func enqueue(_ job: consuming ExecutorJob) {
+    let job = UnownedJob(job)
+    queue.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+  }
+
+  /// Returns once every task started on it so far has made its first call.
+  public func allCalled() async {
+    await Task(executorPreference: self) {}.value
+  }
+}
+
 public final class Events: Sendable {
   private let all = Mutex<[String]>([])
   public init() {}

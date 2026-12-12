@@ -101,7 +101,7 @@ extension ValueTests {
     "1900-02-29 14:40:00.123", "2026-12-11 24:00:00.000", "2026-12-11 14:60:00.123",
     "2026-12-11 14:40:60.123", "2026-12-11 14:40:00.1 3", "2026-12-11 14:40:00.1:3",
     "1600-12-31 23:59:59.999",
-    "2026-12-11 14:40:00.1234",
+    "2026-12-11 14:40:00.1234", "2026-13-11 14:40:00.123", "2026-12-11 14:40:00 123",
   ])
   func aTextThatNamesNoInstantOfTheStoredFormIsRefusedAsADate(_ text: String) async throws {
     try await withScratch { folder in
@@ -127,6 +127,24 @@ extension ValueTests {
           column: "at", sql: sql.text, wanted: "Date", found: .integer(1_797_000_000))
       ) {
         _ = try row["at"] as Date
+      }
+    }
+  }
+
+  @Test func aRealDoesNotReadAsAnIntThoughItIsWhole() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "SELECT 2.0 AS \"r\""
+      let row = try #require(try await db.read { tx in try tx.row(sql) })
+      #expect(
+        throws: SQLiteError.mismatch(column: "r", sql: sql.text, wanted: "Int", found: .real(2))
+      ) {
+        _ = try row["r"] as Int
+      }
+      #expect(
+        throws: SQLiteError.mismatch(column: "r", sql: sql.text, wanted: "Int?", found: .real(2))
+      ) {
+        _ = try row["r"] as Int?
       }
     }
   }
