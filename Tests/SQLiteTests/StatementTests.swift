@@ -25,7 +25,8 @@ import Testing
         return
       }
       #expect(failure.code == 5)
-      #expect(failure.sql == "BEGIN IMMEDIATE")
+      #expect(failure.step == .beginWrite)
+      #expect(failure.sql == "")
       let words = SQLiteError.busy(failure).description
       #expect(words.hasPrefix("the write could not start"), "it says: \(words)")
       #expect(!words.contains("BEGIN IMMEDIATE"), "it says: \(words)")

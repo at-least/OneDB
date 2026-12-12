@@ -85,7 +85,7 @@ public final class SQLiteDatabase: Sendable {
   ) async throws -> T {
     try await writer.perform { connection in
       // SQLite takes this PRAGMA only outside a transaction
-      try connection.control("PRAGMA foreign_keys = OFF")
+      try connection.control("PRAGMA foreign_keys = OFF", during: .beginWrite)
       defer { connection.enforceForeignKeys() }
       return try Self.write(on: connection, checkingForeignKeys: true, body)
     }
@@ -100,30 +100,30 @@ public final class SQLiteDatabase: Sendable {
   /// size of the largest write since, and goes at `close()`.
   public func vacuum() async throws {
     try await writer.perform { connection in
-      try connection.control("VACUUM")
+      try connection.control("VACUUM", during: .vacuum)
       // the rebuilt pages are in the log until a checkpoint. PASSIVE: any other kind waits, with every write queued
       // behind it, for a read under way
-      _ = try connection.pragma("PRAGMA wal_checkpoint(PASSIVE)")
+      _ = try connection.pragma("PRAGMA wal_checkpoint(PASSIVE)", during: .vacuum)
     }
   }
 
   private static func write<T>(
     on connection: Connection, checkingForeignKeys: Bool, _ body: (SQLiteWriteTx) throws -> T
   ) throws -> T {
-    try connection.control("BEGIN IMMEDIATE")
+    try connection.control("BEGIN IMMEDIATE", during: .beginWrite)
     let notes = WriteNotes()
     defer { if notes.setsDeferral { connection.forgetKept() } }
     let tx = SQLiteWriteTx(connection, notes: notes)
     do {
       let value = try run(body, with: tx)
-      guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: "COMMIT") }
+      guard connection.inTransaction else { throw SQLiteError.rolledBack(sql: nil) }
       if let sql = notes.madeTemporary { throw SQLiteError.connectionSetting(sql: sql) }
       if checkingForeignKeys {
         let violations = try connection.foreignKeyViolations()
         guard violations.isEmpty else { throw SQLiteError.foreignKeyViolations(violations) }
       }
       // a COMMIT that fails (a deferred foreign key) leaves the transaction open: the catch rolls it back
-      try connection.control("COMMIT")
+      try connection.control("COMMIT", during: .commit)
       return value
     } catch {
       connection.rollbackIfOpen()
@@ -155,15 +155,15 @@ public final class SQLiteDatabase: Sendable {
   /// runs is not seen by it. Reads run side by side, as many as the reader connections. Cancellation as `write`'s.
   public func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) throws -> T) async throws -> T {
     try await readers.perform { connection in
-      try connection.control("BEGIN DEFERRED")
+      try connection.control("BEGIN DEFERRED", during: .beginRead)
       // no notes: a read makes nothing temporary, and a deferral its statement set ends with its transaction on a
       // connection that writes nothing
       let tx = SQLiteReadTx(connection, notes: nil)
       do {
         // a deferred BEGIN takes no snapshot until the first read: read now, so the snapshot is the body's start
-        _ = try connection.pragma("PRAGMA schema_version")
+        _ = try connection.pragma("PRAGMA schema_version", during: .beginRead)
         let value = try Self.run(body, with: tx)
-        try connection.control("COMMIT")
+        try connection.control("COMMIT", during: .commit)
         return value
       } catch {
         connection.rollbackIfOpen()

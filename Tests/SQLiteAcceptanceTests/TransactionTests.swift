@@ -102,7 +102,8 @@ import Testing
         }
         Issue.record("the commit of a dangling deferred reference threw nothing, want .constraint")
       } catch SQLiteError.constraint(let failure) {
-        #expect(failure.sql == "COMMIT")
+        #expect(failure.step == .commit)
+        #expect(failure.sql == "")
         let words = SQLiteError.constraint(failure).description
         #expect(words.hasPrefix("SQLite refused the commit of this write by a constraint (787)"))
         #expect(!words.contains("`COMMIT`"))
@@ -143,7 +144,7 @@ import Testing
           "CREATE TRIGGER \"no9\" BEFORE INSERT ON \"t\" WHEN NEW.\"x\" = 9 BEGIN SELECT RAISE(ROLLBACK, 'no 9'); END"
         )
       }
-      await #expect(throws: SQLiteError.rolledBack(sql: "COMMIT")) {
+      await #expect(throws: SQLiteError.rolledBack(sql: nil)) {
         try await db.write { tx in
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
           do { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (9)") } catch {}
@@ -327,7 +328,8 @@ import Testing
         )
         return
       }
-      #expect(failure.sql == "the check of every foreign key before the commit")
+      #expect(failure.step == .foreignKeyCheck)
+      #expect(failure.sql == "")
       #expect(failure.message.contains("foreign key mismatch"))
     }
   }

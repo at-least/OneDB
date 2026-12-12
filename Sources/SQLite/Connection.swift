@@ -122,7 +122,9 @@ final class Connection: @unchecked Sendable {
   private static func refusedToOpen(_ path: String, saying words: String) -> SQLiteError {
     .cannotOpen(
       path: path,
-      SQLiteFailure(code: SQLITE_MISUSE, extendedCode: SQLITE_MISUSE, message: words, sql: ""))
+      SQLiteFailure(
+        code: SQLITE_MISUSE, extendedCode: SQLITE_MISUSE, message: words, sql: "", step: .openCheck)
+    )
   }
 
   init(path: String, writer: Bool, busyTimeout: Duration) throws(SQLiteError) {
@@ -146,7 +148,9 @@ final class Connection: @unchecked Sendable {
       let message = opened.map { String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
       sqlite3_close_v2(opened)
       throw .cannotOpen(
-        path: path, SQLiteFailure(code: code & 0xff, extendedCode: code, message: message, sql: ""))
+        path: path,
+        SQLiteFailure(code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open)
+      )
     }
     handle = opened
     let box = Unmanaged.passUnretained(authorizer).toOpaque()
@@ -156,7 +160,7 @@ final class Connection: @unchecked Sendable {
       handle, Int32(clamping: timeout.seconds * 1000 + timeout.attoseconds / 1_000_000_000_000_000))
     do throws(SQLiteError) {
       if writer {
-        let mode = try pragma("PRAGMA journal_mode = WAL")
+        let mode = try pragma("PRAGMA journal_mode = WAL", during: .open)
         // SQLite opens a file it may not write for reading alone, and says so only at the first write
         guard sqlite3_db_readonly(handle, "main") == 0 else {
           throw Self.refusedToOpen(
@@ -170,7 +174,7 @@ final class Connection: @unchecked Sendable {
           )
         }
       }
-      if !writer { try control("PRAGMA query_only = ON") }
+      if !writer { try control("PRAGMA query_only = ON", during: .open) }
     } catch {
       // with the statements it kept: a connection is not released while one of its statements lives
       close()
@@ -180,7 +184,8 @@ final class Connection: @unchecked Sendable {
         throw .cannotOpen(
           path: path,
           SQLiteFailure(
-            code: cause.code, extendedCode: cause.extendedCode, message: cause.message, sql: ""))
+            code: cause.code, extendedCode: cause.extendedCode, message: cause.message, sql: "",
+            step: .open))
       default: break
       }
       throw error
@@ -279,15 +284,42 @@ final class Connection: @unchecked Sendable {
     return try steps(statement)
   }
 
-  func control(_ sql: String) throws(SQLiteError) {
-    try steppingOwn(sql) { statement throws(SQLiteError) in
-      var code = sqlite3_step(statement)
-      while code == SQLITE_ROW { code = sqlite3_step(statement) }
-      guard code == SQLITE_DONE else { throw failure(code, for: sql) }
+  /// A failure of the package's own statement names its step and no statement: the caller wrote none of it.
+  private static func naming(_ step: SQLiteStep, _ error: SQLiteError) -> SQLiteError {
+    func own(_ cause: SQLiteFailure) -> SQLiteFailure {
+      SQLiteFailure(
+        code: cause.code, extendedCode: cause.extendedCode, message: cause.message, sql: "",
+        step: step)
+    }
+    return switch error {
+    case .busy(let cause): .busy(own(cause))
+    case .constraint(let cause): .constraint(own(cause))
+    case .failed(let cause): .failed(own(cause))
+    default: error
     }
   }
 
-  func pragma(_ sql: String) throws(SQLiteError) -> String {
+  func control(_ sql: String, during step: SQLiteStep) throws(SQLiteError) {
+    do throws(SQLiteError) {
+      try steppingOwn(sql) { statement throws(SQLiteError) in
+        var code = sqlite3_step(statement)
+        while code == SQLITE_ROW { code = sqlite3_step(statement) }
+        guard code == SQLITE_DONE else { throw failure(code, for: sql) }
+      }
+    } catch {
+      throw Self.naming(step, error)
+    }
+  }
+
+  func pragma(_ sql: String, during step: SQLiteStep) throws(SQLiteError) -> String {
+    do throws(SQLiteError) {
+      return try answer(of: sql)
+    } catch {
+      throw Self.naming(step, error)
+    }
+  }
+
+  private func answer(of sql: String) throws(SQLiteError) -> String {
     try steppingOwn(sql) { statement throws(SQLiteError) in
       let code = sqlite3_step(statement)
       // SQLite's error is read only where SQLite failed: a PRAGMA that answers nothing is the package's mistake
@@ -303,7 +335,7 @@ final class Connection: @unchecked Sendable {
     guard inTransaction else { return }
     // a ROLLBACK's own failure still ends the transaction; one that did not would hand the next call an open one
     var refusal = ""
-    do { try control("ROLLBACK") } catch { refusal = ": \(error)" }
+    do { try control("ROLLBACK", during: .commit) } catch { refusal = ": \(error)" }
     precondition(!inTransaction, "SQLite kept a transaction open after ROLLBACK\(refusal)")
   }
 
@@ -312,8 +344,8 @@ final class Connection: @unchecked Sendable {
   func enforceForeignKeys() {
     let state: String
     do {
-      try control("PRAGMA foreign_keys = ON")
-      state = try pragma("PRAGMA foreign_keys")
+      try control("PRAGMA foreign_keys = ON", during: .commit)
+      state = try pragma("PRAGMA foreign_keys", during: .commit)
     } catch {
       preconditionFailure("foreign keys could not be turned back on: \(error)")
     }
@@ -329,11 +361,8 @@ final class Connection: @unchecked Sendable {
         SQLiteForeignKeyViolation(
           table: try row["table"], rowID: try row["rowid"], parent: try row["parent"])
       }
-    } catch .failed(let cause) {
-      throw .failed(
-        SQLiteFailure(
-          code: cause.code, extendedCode: cause.extendedCode, message: cause.message,
-          sql: "the check of every foreign key before the commit"))
+    } catch {
+      throw Self.naming(.foreignKeyCheck, error)
     }
   }
 
@@ -526,7 +555,7 @@ final class Connection: @unchecked Sendable {
     let extended = sqlite3_extended_errcode(handle)
     let failure = SQLiteFailure(
       code: extended & 0xff, extendedCode: extended,
-      message: String(cString: sqlite3_errmsg(handle)), sql: sql)
+      message: String(cString: sqlite3_errmsg(handle)), sql: sql, step: .statement)
     switch code & 0xff {
     case SQLITE_BUSY: return .busy(failure)
     case SQLITE_CONSTRAINT: return .constraint(failure)

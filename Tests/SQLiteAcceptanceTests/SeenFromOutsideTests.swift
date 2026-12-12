@@ -247,6 +247,37 @@ extension FileTests {
     }
   }
 
+  @Test func aFailureSaysWhichStepItCameFrom() async throws {
+    try await withScratch { folder in
+      let noFile = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: ":memory:") }
+      guard case .cannotOpen(_, let check) = noFile else {
+        Issue.record("opening :memory: threw \(String(describing: noFile)), want cannotOpen")
+        return
+      }
+      #expect(check.step == .openCheck)
+      let missing = folder.appending(path: "no/such/folder/a.db").path
+      let noFolder = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: missing) }
+      guard case .cannotOpen(_, let sqlites) = noFolder else {
+        Issue.record(
+          "opening a file in no folder threw \(String(describing: noFolder)), want cannotOpen")
+        return
+      }
+      #expect(sqlites.step == .open)
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "SELECT \"nothing\" FROM \"nowhere\""
+      let wrong = await #expect(throws: SQLiteError.self) {
+        _ = try await db.read { tx in try tx.rows(sql) }
+      }
+      guard case .failed(let own) = wrong else {
+        Issue.record("a SELECT from no table threw \(String(describing: wrong)), want failed")
+        return
+      }
+      #expect(own.step == .statement)
+      #expect(own.sql == sql.text)
+      #expect(wrong?.description.contains(", for `\(sql.text)`") == true)
+    }
+  }
+
   @Test func aCallAfterCloseIsRefusedAndToldSo() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

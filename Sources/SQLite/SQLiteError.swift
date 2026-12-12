@@ -1,16 +1,51 @@
 import Foundation
 
-/// SQLite's own answer to a call: its result code, extended code and message, and the SQL that was running.
+/// What was running when a failure came.
+public enum SQLiteStep: Hashable, Sendable {
+  /// The caller's own statement: `SQLiteFailure.sql` holds it.
+  case statement
+  /// Starting a write's transaction.
+  case beginWrite
+  /// Starting a read's transaction.
+  case beginRead
+  /// Committing a write, or ending a read.
+  case commit
+  /// The check of every foreign key before the commit of `writeWithoutForeignKeys`.
+  case foreignKeyCheck
+  /// `vacuum()`.
+  case vacuum
+  /// Opening the file: SQLite's own answer.
+  case open
+  /// Opening the file: the package's own refusal, its words in `SQLiteFailure.message` and the code SQLITE_MISUSE (21).
+  case openCheck
+
+  /// Where it was, in an error's words; `sql` is the caller's statement.
+  func place(_ sql: String) -> String {
+    switch self {
+    case .statement: "for \(quoted(sql))"
+    case .beginWrite: "while starting the write"
+    case .beginRead: "while starting the read"
+    case .commit: "at the commit"
+    case .foreignKeyCheck: "in the check of every foreign key before the commit"
+    case .vacuum: "in vacuum()"
+    case .open, .openCheck: "while opening the file"
+    }
+  }
+}
+
+/// SQLite's own answer to a call: its result code, extended code and message, and what was running.
 public struct SQLiteFailure: Hashable, Sendable {
   /// The primary result code (SQLITE_BUSY is 5, SQLITE_CONSTRAINT 19).
   public let code: Int32
   /// The extended result code (SQLITE_CONSTRAINT_FOREIGNKEY is 787).
   public let extendedCode: Int32
-  /// sqlite3_errmsg's words; the package's own where it refused before SQLite was asked (`cannotOpen`, code 21).
+  /// sqlite3_errmsg's words; the package's own for the step `openCheck`.
   public let message: String
-  /// The statement that failed: the caller's as written, or the package's own step around a body (`BEGIN IMMEDIATE`,
-  /// `COMMIT`, `VACUUM`, a PRAGMA of its own); empty for a failure outside a statement (opening the file).
+  /// The caller's statement as written, for the step `statement`; empty for every other step, whose statements are
+  /// the package's own.
   public let sql: String
+  /// What was running.
+  public let step: SQLiteStep
 }
 
 /// A row that refers to a row that is not there.
@@ -71,13 +106,14 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// A call was made after `close()`.
   case closed
   /// SQLite rolled the transaction back by itself after an error the body caught (a full disk, an I/O error): its
-  /// earlier statements are undone, and nothing more runs in it.
-  case rolledBack(sql: String)
+  /// earlier statements are undone, and nothing more runs in it. `sql` is the statement that was not run; nil when the
+  /// body returned and there was nothing left to commit.
+  case rolledBack(sql: String?)
   /// `writeWithoutForeignKeys`'s body left rows referring to rows that are not there; nothing was committed. The
   /// first hundred are listed.
   case foreignKeyViolations([SQLiteForeignKeyViolation])
   /// The file could not be opened: SQLite's own answer (no folder, no permission, no database, a lock held past the
-  /// busy timeout), or the package's, with code SQLITE_MISUSE (21) and its words in `message` (a path that names no
+  /// busy timeout), or the package's, with the step `openCheck` and its words in `message` (a path that names no
   /// file, a file this process may not write, a file that will not go into WAL).
   case cannotOpen(path: String, SQLiteFailure)
 
@@ -85,16 +121,15 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   public var description: String {
     switch self {
     case .busy(let failure):
-      // BEGIN IMMEDIATE is the package's, not a statement the caller wrote
-      failure.sql == "BEGIN IMMEDIATE"
+      failure.step == .beginWrite
         ? "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock past the busy timeout: call again, or end that connection's transaction"
-        : "SQLite is busy (\(failure.extendedCode)): \(failure.message), for \(quoted(failure.sql)); another connection held the lock past the busy timeout"
+        : "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock past the busy timeout"
     case .constraint(let failure):
-      failure.sql == "COMMIT"
+      failure.step == .commit
         ? "SQLite refused the commit of this write by a constraint (\(failure.extendedCode)): \(failure.message); a row is left referring to a row that is not there, and nothing was committed"
-        : "SQLite refused by a constraint (\(failure.extendedCode)): \(failure.message), for \(quoted(failure.sql))"
+        : "SQLite refused by a constraint (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql))"
     case .failed(let failure):
-      "SQLite failed (\(failure.extendedCode)): \(failure.message), for \(quoted(failure.sql))"
+      "SQLite failed (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql))"
         + (failure.message.hasPrefix("near \":value")
           ? "; if a value stands there where SQLite takes no parameter, write a table's or column's name as \\(identifier:), an integer as \\(literal:)"
           : "")
@@ -145,9 +180,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .transactionEnded:
       "this transaction value was used after its body returned: use it only inside the body it was given to"
     case .rolledBack(let sql):
-      sql == "COMMIT"
-        ? "SQLite rolled this transaction back after an error the body caught, so nothing was committed: let the error end the body"
-        : "SQLite rolled this transaction back after an earlier error, so \(quoted(sql)) was not run: let the error end the body"
+      sql.map {
+        "SQLite rolled this transaction back after an earlier error, so \(quoted($0)) was not run: let the error end the body"
+      }
+        ?? "SQLite rolled this transaction back after an error the body caught, so nothing was committed: let the error end the body"
     case .foreignKeyViolations(let violations):
       "rows refer to rows that are not there, so nothing was committed: "
         + violations.map {
@@ -158,11 +194,11 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           : "")
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
     case .cannotOpen(let path, let failure):
-      switch failure.code {
-      case 21: "cannot open \(quoted(path)): \(failure.message)"
-      case 5:
+      if failure.step == .openCheck {
+        "cannot open \(quoted(path)): \(failure.message)"
+      } else if failure.code == 5 {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection holds its lock for longer than the busy timeout"
-      default:
+      } else {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
       }
     }
