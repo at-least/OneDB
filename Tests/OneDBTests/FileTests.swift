@@ -3,7 +3,7 @@ import Foundation
 import TestSupport
 import Testing
 
-@testable import SQLite
+@testable import OneDB
 
 func elsewhere(_ path: String, flags: Int32, sql: String) throws -> [String] {
   var handle: OpaquePointer?

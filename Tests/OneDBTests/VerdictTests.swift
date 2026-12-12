@@ -1,7 +1,7 @@
 import CSQLite
 import Testing
 
-@testable import SQLite
+@testable import OneDB
 
 @Suite struct VerdictTests {
   private func verdict(_ action: Int32, mode: ParseMode = .body) -> Verdict {

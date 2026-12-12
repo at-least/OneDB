@@ -1,6 +1,6 @@
 import Foundation
 
-@testable import SQLite
+@testable import OneDB
 
 func freshDatabase(_ folder: URL, readers: Int, busyTimeout: Duration = .seconds(10)) async throws
   -> SQLiteDatabase

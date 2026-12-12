@@ -1,6 +1,6 @@
 import Testing
 
-@testable import SQLite
+@testable import OneDB
 
 @Suite struct ParameterTests {
   @Test func aValueThatIsNoParameterIsNamedTheLowestFirst() {

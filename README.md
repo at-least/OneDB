@@ -1,4 +1,4 @@
-# swift-sqlite
+# swift-onedb
 
 Agents write this project entirely, and it is fully optimized for agent vibe coding, debugging and RSI. This README is
 the one file written for a human; every other file is written by an agent for agents.
@@ -9,9 +9,9 @@ in WAL mode, owned by the package and never handed out. It carries its own SQLit
 ## Use
 
 ```swift
-.package(url: "git@github.com:newlix/swift-sqlite.git", exact: "0.2.0")   // product "SQLite"
+.package(url: "git@github.com:newlix/swift-onedb.git", branch: "main")   // product "OneDB"; tag 0.2.0 still names it "SQLite"
 
-import SQLite
+import OneDB
 
 let db = try SQLiteDatabase(path: "/srv/db/app.db")
 

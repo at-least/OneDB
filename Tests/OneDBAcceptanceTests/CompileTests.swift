@@ -17,7 +17,7 @@ func productsFolder() throws -> URL {
   for start in starts {
     var folder = start
     for _ in 0..<3 {
-      if fileManager.fileExists(atPath: folder.appending(path: "SQLite.swiftmodule").path) {
+      if fileManager.fileExists(atPath: folder.appending(path: "OneDB.swiftmodule").path) {
         return folder
       }
       folder.deleteLastPathComponent()
@@ -26,7 +26,7 @@ func productsFolder() throws -> URL {
   throw CocoaError(
     .fileNoSuchFile,
     userInfo: [
-      NSFilePathErrorKey: "SQLite.swiftmodule at or above the test runner or the test bundle"
+      NSFilePathErrorKey: "OneDB.swiftmodule at or above the test runner or the test bundle"
     ])
 }
 
@@ -35,7 +35,7 @@ private final class Anchor {}
 #if !os(iOS)
   func compile(_ body: String, in folder: URL) throws -> Compiled {
     let source = """
-      import SQLite
+      import OneDB
 
       func plant(_ db: SQLiteDatabase) async throws {
       \(body)

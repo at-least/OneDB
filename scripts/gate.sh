@@ -26,11 +26,11 @@ run() {
   echo "$step: ok in $((SECONDS - start))s"
 }
 
-run format 2m "${format[@]}" lint --strict --parallel --recursive Package.swift Sources/SQLite \
-  Sources/SQLiteCrashChild Tests
+run format 2m "${format[@]}" lint --strict --parallel --recursive Package.swift Sources/OneDB \
+  Sources/OneDBCrashChild Tests
 run names 1m scripts/names-check.sh .
-run boundary 1m bash -c '! grep -rnE "@testable|import CSQLite" Tests/SQLiteAcceptanceTests Tests/TestSupport ||
-  { echo "gate: a test that needs an internal is a unit test: move it to Tests/SQLiteTests"; exit 1; }'
+run boundary 1m bash -c '! grep -rnE "@testable|import CSQLite" Tests/OneDBAcceptanceTests Tests/TestSupport ||
+  { echo "gate: a test that needs an internal is a unit test: move it to Tests/OneDBTests"; exit 1; }'
 run manifest 1m bash -c '! grep -n "unsafeFlags" Package.swift ||
   { echo "gate: SwiftPM refuses unsafeFlags in a package taken by version: state the setting another way"; exit 1; }'
 run waits 1m bash -c '! grep -rnE --include="*.swift" "sleep|\.wait\(\)" Tests ||

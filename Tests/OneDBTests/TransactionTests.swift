@@ -4,7 +4,7 @@ import Synchronization
 import TestSupport
 import Testing
 
-@testable import SQLite
+@testable import OneDB
 
 @Suite(.timeLimit(.minutes(1))) struct TransactionTests {
   @Test func writesRunOneAtATimeInTheOrderCalled() async throws {

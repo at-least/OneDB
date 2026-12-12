@@ -8,7 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 mirror=https://github.com/sqlite/sqlite
 
-version=${1:-$(sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' Tests/SQLiteTests/Pinned.swift)}
+version=${1:-$(sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' Tests/OneDBTests/Pinned.swift)}
 newest=$(curl -sS -m 60 https://sqlite.org/download.html 2>/dev/null |
   sed -n 's/^PRODUCT,\([0-9.]*\),[0-9]*\/sqlite-amalgamation-[0-9]*\.zip,.*/\1/p' | head -n 1)
 commit=$(timeout 120 git ls-remote --tags --refs "$mirror" "version-$version" 2>/dev/null | cut -f 1)

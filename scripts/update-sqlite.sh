@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Vendors the SQLite release sqlite.org's download page offers (the newest: the page lists no other): writes
-# Sources/CSQLite's two sources, NOTICE's first section and Tests/SQLiteTests/Pinned.swift. Needs curl, unzip,
+# Sources/CSQLite's two sources, NOTICE's first section and Tests/OneDBTests/Pinned.swift. Needs curl, unzip,
 # openssl (3.x, for sha3-256).
 #   scripts/update-sqlite.sh
 # Then run the gate: `PRAGMA compile_options` and the version tests say what the new release changed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/swift-sqlite-update.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/swift-onedb-update.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 curl -sS -m 60 -o "$work/download.html" https://sqlite.org/download.html
@@ -35,7 +35,7 @@ c=$root/Sources/CSQLite
 cp "$from/sqlite3.c" "$c/sqlite3.c"
 cp "$from/sqlite3.h" "$c/include/sqlite3.h"
 
-cat >"$root/Tests/SQLiteTests/Pinned.swift" <<EOF
+cat >"$root/Tests/OneDBTests/Pinned.swift" <<EOF
 // Written by scripts/update-sqlite.sh: the SQLite release vendored, as its sqlite3.h names it.
 let pinnedVersion = "$version"
 let pinnedSourceID =
@@ -44,7 +44,7 @@ EOF
 
 notice=$root/NOTICE
 {
-  echo "swift-sqlite carries SQLite $version (https://sqlite.org), released $released, source id"
+  echo "swift-onedb carries SQLite $version (https://sqlite.org), released $released, source id"
   echo "$source_id."
   echo "Sources/CSQLite/sqlite3.c and Sources/CSQLite/include/sqlite3.h are the amalgamation's, untouched:"
   echo "  $url ($size bytes)"

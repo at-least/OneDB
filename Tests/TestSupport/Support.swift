@@ -1,6 +1,6 @@
 import Dispatch
 import Foundation
-import SQLite
+import OneDB
 import Synchronization
 
 public let packageRoot = URL(filePath: #filePath).deletingLastPathComponent()

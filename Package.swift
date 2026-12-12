@@ -4,9 +4,9 @@ import PackageDescription
 let strict: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
 let package = Package(
-  name: "swift-sqlite",
+  name: "swift-onedb",
   platforms: [.macOS("26.0"), .iOS("26.0")],
-  products: [.library(name: "SQLite", targets: ["SQLite"])],
+  products: [.library(name: "OneDB", targets: ["OneDB"])],
   targets: [
     .target(
       name: "CSQLite",
@@ -30,18 +30,18 @@ let package = Package(
         .define("SQLITE_ENABLE_LOCKING_STYLE", to: "0"),
         .define("NDEBUG", .when(configuration: .release)),
       ]),
-    .target(name: "SQLite", dependencies: ["CSQLite"], swiftSettings: strict),
+    .target(name: "OneDB", dependencies: ["CSQLite"], swiftSettings: strict),
     .executableTarget(
-      name: "SQLiteCrashChild", dependencies: ["SQLite"], swiftSettings: strict),
+      name: "OneDBCrashChild", dependencies: ["OneDB"], swiftSettings: strict),
     .target(
-      name: "TestSupport", dependencies: ["SQLite"], path: "Tests/TestSupport",
+      name: "TestSupport", dependencies: ["OneDB"], path: "Tests/TestSupport",
       resources: [.copy("Goldens")],
       swiftSettings: strict),
     .testTarget(
-      name: "SQLiteAcceptanceTests", dependencies: ["SQLite", "TestSupport"],
+      name: "OneDBAcceptanceTests", dependencies: ["OneDB", "TestSupport"],
       swiftSettings: strict),
     .testTarget(
-      name: "SQLiteTests", dependencies: ["SQLite", "CSQLite", "TestSupport"],
+      name: "OneDBTests", dependencies: ["OneDB", "CSQLite", "TestSupport"],
       swiftSettings: strict),
   ]
 )

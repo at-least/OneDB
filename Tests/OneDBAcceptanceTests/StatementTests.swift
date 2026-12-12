@@ -1,5 +1,5 @@
 import Foundation
-import SQLite
+import OneDB
 import TestSupport
 import Testing
 
@@ -389,7 +389,7 @@ import Testing
   }
 
   @Test func aFileNameIsAPathNeverAURI() async throws {
-    let name = "file:swift-sqlite-test-\(UUID().uuidString).db?mode=ro"
+    let name = "file:swift-onedb-test-\(UUID().uuidString).db?mode=ro"
     let literal = URL(filePath: FileManager.default.currentDirectoryPath).appending(path: name).path
     defer {
       for suffix in ["", "-wal", "-shm"] {
