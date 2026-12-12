@@ -31,8 +31,6 @@ public final class SQLiteDatabase: Sendable {
   }
 
   /// The tests' way to know a call is queued.
-  var queuedWrites: Int { writer.queuedCount }
-  var queuedReads: Int { readers.queuedCount }
   var readerCount: Int { readers.threadCount }
 
   /// Without `close`, the connections close some time after the last reference goes, each on its own thread.

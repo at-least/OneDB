@@ -35,7 +35,8 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
 
   /// The number of the first value that is the whole first term of an ORDER BY, GROUP BY or PARTITION BY: bound, it
   /// is a constant, which orders nothing, and no column's name or number. A value that begins an expression there
-  /// (`ORDER BY \(pinned) = "id" DESC`) is none; a later term is not looked at.
+  /// (`ORDER BY \(pinned) = "id" DESC`) is none; a later term is not looked at. The term ends at
+  /// what may follow it: a comma, a parenthesis, the end, an order's own words, or the next clause.
   static func orderingValueNumber(in pieces: [String]) -> Int? {
     pieces.indices.dropLast().first { i in
       let before = pieces[i].split(whereSeparator: \.isWhitespace).suffix(2).map { $0.uppercased() }
@@ -46,7 +47,11 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       guard let next = after.first else { return true }
       if next == "," || next == ")" || next == ";" { return true }
       let word = after.prefix { $0.isLetter }.uppercased()
-      return ["ASC", "DESC", "COLLATE", "NULLS", "LIMIT"].contains(word)
+      return [
+        "ASC", "DESC", "COLLATE", "NULLS", "LIMIT", "HAVING", "WINDOW", "ORDER", "ROWS", "RANGE",
+        "GROUPS", "UNION",
+        "EXCEPT", "INTERSECT",
+      ].contains(word)
     }.map { $0 + 1 }
   }
 

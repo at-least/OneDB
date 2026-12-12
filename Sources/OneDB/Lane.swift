@@ -81,9 +81,6 @@ final class Lane: Sendable {
     }
   }
 
-  /// The tests' way to know a call is waiting; a cancelled job counts until a thread skips it.
-  var queuedCount: Int { queue.withLock { $0.jobs.count } }
-
   /// False when the lane takes no more calls: no thread would run the job, and its caller would wait for good.
   private func enqueue(_ job: @escaping @Sendable (Connection) -> Void) -> Bool {
     let taken = queue.withLock { state in

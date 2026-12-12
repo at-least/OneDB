@@ -142,6 +142,12 @@ import Testing
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " COLLATE NOCASE"],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " nulls LAST"],
     ["SELECT \"x\" FROM \"t\" ORDER BY ", " Limit 1"],
+    ["SELECT count(*) AS \"n\" FROM \"t\" GROUP BY ", " ORDER BY \"n\""],
+    ["SELECT count(*) AS \"n\" FROM \"t\" GROUP BY ", " having count(*) > 1"],
+    ["SELECT rank() OVER (PARTITION BY ", " ORDER BY \"x\") AS \"r\" FROM \"t\""],
+    ["SELECT \"x\" FROM \"t\" GROUP BY ", " WINDOW \"w\" AS ()"],
+    ["SELECT sum(\"x\") OVER (PARTITION BY ", " ROWS 1 PRECEDING) AS \"s\" FROM \"t\""],
+    ["SELECT \"x\" FROM \"t\" GROUP BY ", " UNION SELECT 1"],
   ])
   func aValueThatIsTheWholeFirstTermOfAnOrderingIsNamed(_ pieces: [String]) {
     let got = SQL.orderingValueNumber(in: pieces)

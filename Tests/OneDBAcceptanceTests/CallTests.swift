@@ -301,6 +301,27 @@ extension StatementTests {
     }
   }
 
+  @Test(arguments: [
+    "SELECT count(*) AS \"n\" FROM \"t\" GROUP BY \u{0} ORDER BY \"n\"",
+    "SELECT count(*) AS \"n\" FROM \"t\" GROUP BY \u{0} HAVING count(*) > 1",
+    "SELECT rank() OVER (PARTITION BY \u{0} ORDER BY \"x\") AS \"r\" FROM \"t\"",
+    "SELECT \"x\" FROM \"t\" GROUP BY \u{0} UNION SELECT 1 AS \"x\"",
+  ])
+  func aValueThatIsTheWholeTermOfAGroupingBeforeTheNextClauseIsRefused(_ statement: String)
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let parts = statement.split(separator: "\u{0}", omittingEmptySubsequences: false).map(
+        String.init)
+      let column = "x"
+      let sql: SQL = "\(sql: SQL(trusted: parts[0]))\(column)\(sql: SQL(trusted: parts[1]))"
+      await #expect(throws: SQLiteError.valueOrdersNothing(sql: sql.text, valueNumber: 1)) {
+        try await db.read { tx in try tx.rows(sql) }
+      }
+    }
+  }
+
   @Test func aValueInACommentAfterOrderByIsToldItIsNoParameter() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
