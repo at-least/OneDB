@@ -74,6 +74,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case dateOutOfRange(Date, sql: String, valueNumber: Int)
   case transactionEnded
   case closed
+  /// `sql` is nil when the body never ran: the whole limit went by waiting for a reader.
+  case timedOut(sql: String?, limit: Duration)
   /// `sql` is nil when the body returned and there was nothing left to commit.
   case rolledBack(sql: String?)
   case foreignKeyViolations([SQLiteForeignKeyViolation])
@@ -154,6 +156,13 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
     case .closed:
       "the database was closed before this call: call close() after the last call, or open the file again with SQLiteDatabase(path:)"
+    case .timedOut(let sql, let limit):
+      sql.map {
+        "this read reached its limit of \(limit) and was stopped at \(quoted($0)): make it read less (a narrower WHERE, an index that serves it), or give db.read(within:) a longer limit"
+      }
+        ?? (limit <= .zero
+          ? "this read was given a limit of \(limit), so its body never ran: give db.read(within:) a limit above zero"
+          : "this read waited its whole limit of \(limit) for a free reader, so its body never ran: call again, and give the long reads that hold the readers a limit with db.read(within:)")
     case .transactionEnded:
       "this transaction value was used after its body returned: use it only inside the body it was given to"
     case .rolledBack(let sql):

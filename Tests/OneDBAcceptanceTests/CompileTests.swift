@@ -59,7 +59,7 @@ private final class Anchor {}
     let exited = DispatchSemaphore(value: 0)
     process.terminationHandler = { _ in exited.signal() }
     try process.run()
-    // longer than `patience`: seventeen compilers start side by side
+    // longer than `patience`: a compiler for each plant starts side by side
     guard exited.wait(timeout: .now() + .seconds(180)) == .success else {
       process.terminate()
       throw NeverHappened()
@@ -88,6 +88,11 @@ private final class Anchor {}
       (
         "an await in a read",
         "_ = try await db.read { tx in await Task.yield(); return try tx.rows(\"SELECT 1 AS x\").count }",
+        "a body is synchronous: inside it read and write with the tx it was given"
+      ),
+      (
+        "an await in a read with a limit",
+        "_ = try await db.read(within: .seconds(1)) { tx in await Task.yield(); return try tx.rows(\"SELECT 1 AS x\").count }",
         "a body is synchronous: inside it read and write with the tx it was given"
       ),
       (
@@ -220,6 +225,7 @@ private final class Anchor {}
           """
           _ = try await db.write { tx in try tx.execute("DELETE FROM t"); return 1 }
           _ = try await db.read { tx in try tx.rows("SELECT 1 AS x").count }
+          _ = try await db.read(within: .seconds(1)) { tx in try tx.rows("SELECT 1 AS x").count }
           let kept: SQL = "SELECT 1 AS x"
           let value: SQLiteValue = try await db.read { tx in try tx.rows(kept)[0]["x"] }
           _ = try await db.writeWithoutForeignKeys { tx in try tx.row("SELECT \\(value) AS x") }

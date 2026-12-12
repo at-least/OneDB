@@ -108,6 +108,18 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
     "interpolated value 2 (shown as :value2) of `S` is the Date 252423993600.0 s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
   ),
   (
+    .timedOut(sql: "S", limit: .seconds(10)),
+    "this read reached its limit of 10.0 seconds and was stopped at `S`: make it read less (a narrower WHERE, an index that serves it), or give db.read(within:) a longer limit"
+  ),
+  (
+    .timedOut(sql: nil, limit: .milliseconds(100)),
+    "this read waited its whole limit of 0.1 seconds for a free reader, so its body never ran: call again, and give the long reads that hold the readers a limit with db.read(within:)"
+  ),
+  (
+    .timedOut(sql: nil, limit: .zero),
+    "this read was given a limit of 0.0 seconds, so its body never ran: give db.read(within:) a limit above zero"
+  ),
+  (
     .transactionEnded,
     "this transaction value was used after its body returned: use it only inside the body it was given to"
   ),

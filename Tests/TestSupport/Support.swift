@@ -26,6 +26,10 @@ public func count(_ db: SQLiteDatabase) async throws -> Int64 {
   try await db.read { tx in try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"] ?? -1 }
 }
 
+/// Runs far past any test's limit, yet ends: a limit that stops nothing fails its test and blocks no thread for good.
+public let longCount: SQL =
+  "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < 100000000) SELECT count(*) AS \"n\" FROM \"c\""
+
 public let patience = DispatchTimeInterval.seconds(20)
 
 public func waitFor(

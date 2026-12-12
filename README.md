@@ -58,8 +58,14 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - `writeWithoutForeignKeys` is a write for a migration that rebuilds a table others reference (create the new one,
   copy, DROP the old, RENAME): foreign keys are not enforced while its body runs, so the DROP deletes no child row.
   Every reference is checked before the commit, and a row left referring to nothing rolls it all back.
+- `read(within: .seconds(10)) { tx in … }` is a read with a time limit, counted from the call. Past it a read still
+  waiting for one of the four readers never runs its body; one that started has the statement SQLite is running
+  stopped and every later one refused; the caller gets `SQLiteError.timedOut`, also where the body catches the error,
+  and the reader serves the next read. Not stopped: the body's own Swift code (a body that asks SQLite for nothing
+  more returns its value, however late), one long step inside SQLite (the sort of a large result), and the wait for
+  another program's lock on the file while the read starts. A write has no limit.
 - A caller cancelled before its body starts gets `CancellationError` and the body never runs. A body that has
-  started runs to its end, and its transaction commits or rolls back as it would have.
+  started runs to its end (a read's limit apart), and its transaction commits or rolls back as it would have.
 - Every connection has a thread of its own, so a slow statement never holds one of Swift's cooperative threads.
 - A list interpolated for `IN (\(ids))` is one parameter whatever its length. Its values are compared as they are:
   give a TEXT column a `[String]` and an INTEGER column an `[Int64]` or `[Int]`.

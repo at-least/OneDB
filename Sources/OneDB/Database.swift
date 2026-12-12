@@ -124,14 +124,27 @@ public final class SQLiteDatabase: Sendable {
   }
 
   /// One snapshot, taken when `body` starts; reads run side by side. Cancellation as `write`'s.
-  public func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) throws -> T) async throws -> T {
-    try await readers.perform { connection in
+  ///
+  /// Past `limit`, counted from the call, a body still waiting for a reader never runs, and one that started has its
+  /// running statement stopped and its later ones refused: `SQLiteError.timedOut`. A body that asks SQLite for
+  /// nothing more returns its value, however late.
+  public func read<T: Sendable>(
+    within limit: Duration? = nil, _ body: @Sendable (SQLiteReadTx) throws -> T
+  ) async throws -> T {
+    let limit = limit.map(ReadLimit.init)
+    return try await readers.perform(within: limit) { connection in
+      if let limit, limit.hasPassed { throw limit.neverStarted }
       try connection.control("BEGIN DEFERRED", during: .beginRead)
       let tx = SQLiteReadTx(connection, readOnly: true)
       do {
         // a deferred BEGIN takes no snapshot until the first read: read now, so the snapshot is the body's start
         _ = try connection.pragma("PRAGMA schema_version", during: .beginRead)
-        let value = try Self.run(body, with: tx)
+        let value =
+          if let limit {
+            try connection.limited(to: limit) { try Self.run(body, with: tx) }
+          } else {
+            try Self.run(body, with: tx)
+          }
         try connection.control("COMMIT", during: .commit)
         return value
       } catch {
@@ -146,9 +159,9 @@ public final class SQLiteDatabase: Sendable {
     message:
       "a body is synchronous: inside it read and write with the tx it was given (tx.rows, tx.row, tx.execute), and await before or after the call"
   )
-  public func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) async throws -> T) async throws
-    -> T
-  {
+  public func read<T: Sendable>(
+    within limit: Duration? = nil, _ body: @Sendable (SQLiteReadTx) async throws -> T
+  ) async throws -> T {
     fatalError("unavailable")
   }
 }
@@ -166,6 +179,7 @@ public class SQLiteReadTx {
 
   fileprivate func connection(for sql: String) throws(SQLiteError) -> Connection {
     guard let connection else { throw .transactionEnded }
+    try connection.refusePastLimit(sql)
     guard connection.isInTransaction else { throw .rolledBack(sql: sql) }
     return connection
   }

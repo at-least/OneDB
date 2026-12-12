@@ -1,5 +1,6 @@
 import CSQLite
 import Foundation
+import Synchronization
 
 enum ParseMode {
   case body
@@ -98,6 +99,36 @@ private let authorize:
     return SQLITE_OK
   }
 
+final class ReadLimit: Sendable {
+  let duration: Duration
+  private let end: ContinuousClock.Instant
+  private let running = Mutex<Connection?>(nil)
+
+  init(_ duration: Duration) {
+    self.duration = duration
+    // a century at most: Task.sleep crashes on an instant its nanoseconds cannot hold
+    end = .now + min(max(duration, .zero), .seconds(100 * 365 * 86_400))
+  }
+
+  var hasPassed: Bool { ContinuousClock.now >= end }
+  var neverStarted: SQLiteError { .timedOut(sql: nil, limit: duration) }
+
+  func pass() async throws { try await Task.sleep(until: end, clock: .continuous) }
+
+  func begin(on connection: Connection) { running.withLock { $0 = connection } }
+  /// Once it returns, no `interrupt` reaches the connection.
+  func finish() { running.withLock { $0 = nil } }
+  func interrupt() { running.withLock { $0?.interrupt() } }
+
+  /// Again and again: SQLite forgets an interrupt that came just before a statement started.
+  func interruptUntilCancelled() async throws {
+    while true {
+      interrupt()
+      try await Task.sleep(for: .milliseconds(10))
+    }
+  }
+}
+
 /// `@unchecked Sendable`: used by one thread at a time, the opener's until its lane's thread starts.
 final class Connection: @unchecked Sendable {
   private let handle: OpaquePointer
@@ -110,6 +141,9 @@ final class Connection: @unchecked Sendable {
   private var ownKept: [String: OpaquePointer] = [:]
   var keptCount: Int { kept.count }
   func keeps(_ sql: String) -> Bool { kept[sql] != nil }
+
+  private var limit: ReadLimit?
+  private var stopped: SQLiteError?
 
   private static func refusedToOpen(_ path: String, saying words: String) -> SQLiteError {
     .cannotOpen(
@@ -186,6 +220,36 @@ final class Connection: @unchecked Sendable {
     sqlite3_close_v2(handle)
   }
 
+  /// Stopped by sqlite3_interrupt, not by a progress handler, which SQLite never asks during the one step of a
+  /// `SELECT count(*)`. Called from any thread, under `ReadLimit`'s lock.
+  fileprivate func interrupt() { sqlite3_interrupt(handle) }
+
+  /// `body` holds none of the package's own statements: a ROLLBACK stopped halfway would leave its transaction open.
+  func limited<T>(to limit: ReadLimit, _ body: () throws -> T) throws -> T {
+    self.limit = limit
+    limit.begin(on: self)
+    defer {
+      limit.finish()
+      self.limit = nil
+      stopped = nil
+    }
+    let value = try body()
+    if let stopped { throw stopped }
+    return value
+  }
+
+  /// SQLite forgets an interrupt between two statements: a body of many short ones is stopped here.
+  func refusePastLimit(_ sql: String) throws(SQLiteError) {
+    if let stopped { throw stopped }
+    if let limit, limit.hasPassed { throw stop(limit, at: sql) }
+  }
+
+  private func stop(_ limit: ReadLimit, at sql: String) -> SQLiteError {
+    let error = SQLiteError.timedOut(sql: sql, limit: limit.duration)
+    stopped = error
+    return error
+  }
+
   private func statement(for sql: String, pieces: [String]) throws(SQLiteError)
     -> (statement: OpaquePointer, makesSchema: Bool)
   {
@@ -209,7 +273,9 @@ final class Connection: @unchecked Sendable {
   {
     let (made, makesSchema) = try prepare(sql, as: .body)
     do throws(SQLiteError) {
-      if writesAValuesParameterByHand(pieces, in: made) { throw .handParameter(sql: sql) }
+      if try writesAValuesParameterByHand(pieces, in: made, sql: sql) {
+        throw .handParameter(sql: sql)
+      }
       try checkParameters(of: made, sql: sql, valueCount: pieces.count - 1)
       // after the parameters: a value inside quotes or a comment is told that
       if let valueNumber = SQL.orderingValueNumber(in: pieces) {
@@ -224,7 +290,9 @@ final class Connection: @unchecked Sendable {
 
   /// A hand-written `?1`, or a value's own name written again, is that value's parameter: `made` hides both, so the
   /// text is parsed again with its values apart.
-  private func writesAValuesParameterByHand(_ pieces: [String], in made: OpaquePointer) -> Bool {
+  private func writesAValuesParameterByHand(
+    _ pieces: [String], in made: OpaquePointer, sql: String
+  ) throws(SQLiteError) -> Bool {
     guard let apart = SQL.valuesApart(in: pieces) else { return false }
     // `made`'s own text but for its parameters: its verdicts were reported by the first parse
     let (code, statement) = apart.text.withCString { text in
@@ -232,6 +300,8 @@ final class Connection: @unchecked Sendable {
       return (parsed.code, parsed.statement)
     }
     defer { sqlite3_finalize(statement) }
+    // not a text SQLite refused, which the check below would take it for
+    if code & 0xff == SQLITE_INTERRUPT { throw failure(code, for: sql) }
     return SQL.writesAValuesParameterByHand(
       valueCount: pieces.count - 1, names: parameterNames(of: made),
       namesApart: code == SQLITE_OK ? parameterNames(of: statement) : nil,
@@ -578,6 +648,7 @@ final class Connection: @unchecked Sendable {
   }
 
   private func failure(_ code: Int32, for sql: String) -> SQLiteError {
+    if code & 0xff == SQLITE_INTERRUPT, let limit { return stop(limit, at: sql) }
     let extended = sqlite3_extended_errcode(handle)
     let failure = SQLiteFailure(
       code: extended & 0xff, extendedCode: extended,

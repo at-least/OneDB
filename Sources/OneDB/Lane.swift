@@ -56,16 +56,23 @@ final class Lane: Sendable {
     }
   }
 
-  func perform<T: Sendable>(_ work: (Connection) throws -> T) async throws -> T {
-    // the job holds `work` only until it runs or is cancelled, both before the caller resumes: it never escapes
+  func perform<T: Sendable>(
+    within limit: ReadLimit? = nil, _ work: (Connection) throws -> T
+  ) async throws -> T {
+    // the job holds `work` only until it runs or is refused, both before the caller resumes: it never escapes
     try await withoutActuallyEscaping(work) { work in
       let job = Job(work)
+      let timer = limit.map { limit in
+        Task {
+          try await limit.pass()
+          job.refuse(limit.neverStarted)
+          try await limit.interruptUntilCancelled()
+        }
+      }
+      defer { timer?.cancel() }
       return try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
-          guard job.arm(continuation) else {
-            continuation.resume(throwing: CancellationError())
-            return
-          }
+          guard job.arm(continuation) else { return }
           if !enqueue({ job.run(on: $0) }) { job.refuse(SQLiteError.closed) }
         }
       } onCancel: {
@@ -122,7 +129,7 @@ private final class Job<T: Sendable>: @unchecked Sendable {
   private enum State {
     case made(Work)
     case queued(Work, CheckedContinuation<T, any Error>)
-    case cancelledEarly
+    case refusedEarly(any Error)
     case running
     case finished
   }
@@ -132,27 +139,33 @@ private final class Job<T: Sendable>: @unchecked Sendable {
 
   init(_ work: @escaping Work) { state = .made(work) }
 
+  /// False when the job was refused before: the caller has then been resumed with that error.
   func arm(_ continuation: CheckedContinuation<T, any Error>) -> Bool {
-    lock.withLock {
-      guard case .made(let work) = state else {
+    let refusal: (any Error)? = lock.withLock {
+      switch state {
+      case .made(let work):
+        state = .queued(work, continuation)
+        return nil
+      case .refusedEarly(let error):
         state = .finished
-        return false
+        return error
+      case .queued, .running, .finished: preconditionFailure("a job is armed once")
       }
-      state = .queued(work, continuation)
-      return true
     }
+    if let refusal { continuation.resume(throwing: refusal) }
+    return refusal == nil
   }
 
   func refuse(_ error: any Error) {
     let waiting: CheckedContinuation<T, any Error>? = lock.withLock {
       switch state {
       case .made:
-        state = .cancelledEarly
+        state = .refusedEarly(error)
         return nil
       case .queued(_, let continuation):
         state = .finished
         return continuation
-      case .cancelledEarly, .running, .finished: return nil
+      case .refusedEarly, .running, .finished: return nil
       }
     }
     waiting?.resume(throwing: error)
