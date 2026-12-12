@@ -29,23 +29,6 @@ func elsewhere(_ path: String, flags: Int32, sql: String) throws -> [String] {
 }
 
 @Suite struct FileTests {
-  @Test func aFileThatIsNoDatabaseIsRefusedByItsPath() async throws {
-    try await withScratch { folder in
-      let path = folder.appending(path: "notes.db").path
-      #expect(
-        FileManager.default.createFile(atPath: path, contents: Data(repeating: 0x21, count: 300)))
-      let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
-      guard case .cannotOpen(path, let failure) = refused else {
-        Issue.record(
-          "opening a file that is no database threw \(String(describing: refused)), want .cannotOpen with its path"
-        )
-        return
-      }
-      #expect(failure.code == SQLITE_NOTADB)
-      #expect(openPaths().filter { $0.contains(folder.lastPathComponent) } == [])
-    }
-  }
-
   /// A file another connection holds locked for longer than the wait is refused by its path.
   @Test func aFileLockedByAnotherConnectionIsRefusedByItsPath() async throws {
     try await withScratch { folder in
@@ -121,39 +104,6 @@ func elsewhere(_ path: String, flags: Int32, sql: String) throws -> [String] {
       latch.release()
       #expect(try await read.value == [0, 0])
       #expect(try await count(db) == 1)
-    }
-  }
-
-  /// A statement left where it stopped would keep its connection's read of the file open, and no checkpoint could
-  /// empty the log: asked from a connection that does not wait.
-  @Test func aCallThatThrewAfterItsFirstRowHoldsNoReadOpen() async throws {
-    try await withScratch { folder in
-      let db = try await freshDatabase(folder, readers: 1)
-      let path = folder.appending(path: "test.db").path
-      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2)") }
-      let sql: SQL = "SELECT \"x\" FROM \"t\""
-      await #expect(throws: SQLiteError.severalRows(sql: sql.text)) {
-        _ = try await db.read { tx in try tx.row(sql) }
-      }
-      await #expect(throws: SQLiteError.severalRows(sql: sql.text)) {
-        _ = try await db.write { tx in try tx.row(sql) }
-      }
-      #expect(
-        try elsewhere(path, flags: SQLITE_OPEN_READWRITE, sql: "PRAGMA wal_checkpoint(TRUNCATE)")
-          == ["0"])
-    }
-  }
-
-  /// Every connection's file is closed once the database is let go, the statements each kept with it.
-  @Test func aDatabaseLetGoHoldsNoFileOpen() async throws {
-    try await withScratch { folder in
-      do {
-        let db = try await freshDatabase(folder, readers: 3)
-        try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
-        for _ in 0..<6 { #expect(try await count(db) == 1) }
-        #expect(openPaths().contains { $0.contains(folder.lastPathComponent) })
-      }
-      try await until { !openPaths().contains { $0.contains(folder.lastPathComponent) } }
     }
   }
 

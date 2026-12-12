@@ -95,3 +95,72 @@ import Testing
     }
   }
 }
+
+extension ValueTests {
+  /// Each text has the stored form's length and separators, or nearly, and names no instant of it.
+  @Test(arguments: [
+    "2026-00-11 14:40:00.123", "2026-12-00 14:40:00.123", "2026-11-31 14:40:00.123",
+    "1900-02-29 14:40:00.123", "2026-12-11 24:00:00.000", "2026-12-11 14:60:00.123",
+    "2026-12-11 14:40:60.123", "2026-12-11 14:40:00.1 3", "2026-12-11 14:40:00.1:3",
+    "1600-12-31 23:59:59.999",
+    "2026-12-11 14:40:00.1234",
+  ])
+  func aTextThatNamesNoInstantOfTheStoredFormIsRefusedAsADate(_ text: String) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "SELECT \(text) AS \"at\""
+      let row = try #require(try await db.read { tx in try tx.row(sql) })
+      #expect(
+        throws: SQLiteError.mismatch(
+          column: "at", sql: sql.text, wanted: "Date", found: .text(text))
+      ) {
+        _ = try row["at"] as Date
+      }
+    }
+  }
+
+  @Test func anIntegerDoesNotReadAsADate() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "SELECT 1797000000 AS \"at\""
+      let row = try #require(try await db.read { tx in try tx.row(sql) })
+      #expect(
+        throws: SQLiteError.mismatch(
+          column: "at", sql: sql.text, wanted: "Date", found: .integer(1_797_000_000))
+      ) {
+        _ = try row["at"] as Date
+      }
+    }
+  }
+
+  @Test func theLeapDayOfAYearDivisibleBy400ReadsAsADate() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let row = try #require(
+        try await db.read { tx in try tx.row("SELECT '2000-02-29 12:00:00.000' AS \"at\"") })
+      // 306 days and 12 hours before 2001
+      #expect(try row["at"] as Date == Date(timeIntervalSinceReferenceDate: -306 * 86_400 - 43_200))
+    }
+  }
+
+  @Test func aMismatchShowsTheStoredValueWithItsStorageClass() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let row = try #require(try await db.read { tx in try tx.row("SELECT 2 AS \"two\"") })
+      let refused = #expect(throws: SQLiteError.self) { _ = try row["two"] as String }
+      let words = refused?.description ?? ""
+      #expect(words.contains("holds INTEGER 2, which does not read as String"), "it says: \(words)")
+    }
+  }
+
+  @Test func aTextRefusedAsADateIsToldTheFormADateReads() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let row = try #require(
+        try await db.read { tx in try tx.row("SELECT '2026-12-11T14:40:00Z' AS \"at\"") })
+      let refused = #expect(throws: SQLiteError.self) { _ = try row["at"] as Date }
+      let words = refused?.description ?? ""
+      #expect(words.contains("(TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC)"), "it says: \(words)")
+    }
+  }
+}

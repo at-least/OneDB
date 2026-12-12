@@ -517,3 +517,52 @@ import Testing
     }
   }
 }
+
+extension StatementTests {
+  /// The primary code is the kind of refusal whatever rule was broken; the extended one names the rule.
+  @Test func aBrokenRulesFailureHoldsThePrimaryCodeBesideItsOwn() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in
+          try tx.execute("CREATE TABLE \"keys\" (\"k\" INTEGER PRIMARY KEY) STRICT")
+          try tx.execute("INSERT INTO \"keys\" (\"k\") VALUES (1), (1)")
+        }
+      }
+      guard case .constraint(let failure) = refused else {
+        Issue.record("a key inserted twice threw \(String(describing: refused)), want .constraint")
+        return
+      }
+      #expect(failure.code == 19)
+      #expect(failure.extendedCode == 1555)
+    }
+  }
+
+  @Test func aReadMayNotWriteThroughRowEither() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "INSERT INTO \"t\" (\"x\") VALUES (1) RETURNING \"x\""
+      await #expect(throws: SQLiteError.writeInRead(sql: sql.text)) {
+        _ = try await db.read { tx in try tx.row(sql) }
+      }
+      #expect(try await count(db) == 0)
+    }
+  }
+
+  @Test func theWrongCallIsToldTheCallThatFitsItsStatement() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let executed = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.execute("SELECT 1 AS \"x\"") }
+      }
+      let executedWords = executed?.description ?? ""
+      #expect(
+        executedWords.contains("read them with tx.rows or tx.row"), "it says: \(executedWords)")
+      let read = await #expect(throws: SQLiteError.self) {
+        _ = try await db.write { tx in try tx.rows("DELETE FROM \"t\"") }
+      }
+      let readWords = read?.description ?? ""
+      #expect(readWords.contains("run it with tx.execute"), "it says: \(readWords)")
+    }
+  }
+}

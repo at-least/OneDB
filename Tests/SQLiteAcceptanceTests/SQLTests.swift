@@ -301,3 +301,28 @@ import Testing
     }
   }
 }
+
+extension SQLTests {
+  /// An underscore next would be read as the rest of the parameter's name: here it begins the column's.
+  @Test func aValuesParameterEndsBeforeAnUnderscore() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "SELECT \(3)_three"
+      #expect(sql.text == "SELECT :value1 _three")
+      let named: Int64? = try await db.read { tx in try tx.row(sql)?["_three"] }
+      #expect(named == 3)
+    }
+  }
+
+  @Test func aDateBeforeItsYearsIsRefusedWhenItsStatementRuns() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      // a millisecond before 1601
+      let early = Date(timeIntervalSinceReferenceDate: -12_622_780_800.001)
+      let sql: SQL = "SELECT \(early) AS \"at\""
+      await #expect(throws: SQLiteError.dateOutOfRange(early, sql: sql.text, valueNumber: 1)) {
+        _ = try await db.read { tx in try tx.rows(sql) }
+      }
+    }
+  }
+}

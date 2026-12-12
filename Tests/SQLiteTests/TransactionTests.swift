@@ -1,5 +1,6 @@
-// Transactions: one writer at a time from BEGIN to COMMIT, a read's snapshot from its start, every seam a cancellation
-// can cut, and no thread of Swift's cooperative pool held by SQLite. Each order is forced by latches, never by a sleep.
+// Transactions, where a test needs the count of calls queued or a reader count of its own: writes in the order called,
+// a call cancelled while it waits, a read's connection after a throw, a vacuum beside a read, and no thread of Swift's
+// cooperative pool held by SQLite. Each order is forced by latches, never by a sleep.
 import Dispatch
 import Foundation
 import Synchronization
@@ -9,58 +10,38 @@ import Testing
 @testable import SQLite
 
 @Suite(.timeLimit(.minutes(1))) struct TransactionTests {
-  /// The trial's hazard: with an actor alone a second write began inside the first and an insert reported done was
-  /// rolled back with it. Here B waits for A's whole transaction.
-  @Test func aSecondWriteBeginsOnlyAfterTheFirstEnds() async throws {
+  /// Each write is called once the one before it waits in the queue: an order, not a race.
+  @Test func writesRunOneAtATimeInTheOrderCalled() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let events = Events()
       let latch = Latch()
-      let a = Task {
-        try await db.write { tx in
-          events.add("A begins")
-          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+      let first = Task {
+        try await db.write { _ in
+          events.add("1 begins")
           try latch.hold()
-          events.add("A throws")
-          throw CancellationError()
+          events.add("1 ends")
         }
       }
       try await latch.waitEntered()
-      let b = Task {
-        try await db.write { tx in
-          events.add("B begins")
-          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
-        }
-        events.add("B committed")
+      var queued: [Task<Void, any Error>] = []
+      for n in 2...4 {
+        queued.append(
+          Task {
+            try await db.write { _ in
+              events.add("\(n) begins")
+              events.add("\(n) ends")
+            }
+          })
+        try await until { db.queuedWrites == n - 1 }
       }
-      // B waits behind A before A is let go: an order, not a race
-      try await until { db.queuedWrites > 0 }
       latch.release()
-      await #expect(throws: CancellationError.self) { try await a.value }
-      try await b.value
-      #expect(events.list == ["A begins", "A throws", "B begins", "B committed"])
+      try await first.value
+      for write in queued { try await write.value }
       #expect(
-        try await db.read { tx in
-          try tx.rows("SELECT \"x\" FROM \"t\"").map { try $0["x"] as Int64 }
-        } == [2])
-    }
-  }
-
-  /// Reads run side by side: each of two reads waits inside its body for the other to enter.
-  @Test func readsRunSideBySide() async throws {
-    try await withScratch { folder in
-      let db = try await freshDatabase(folder, readers: 2)
-      let one = DispatchSemaphore(value: 0)
-      let two = DispatchSemaphore(value: 0)
-      async let a = db.read { _ in
-        one.signal()
-        return waited(two)
-      }
-      async let b = db.read { _ in
-        two.signal()
-        return waited(one)
-      }
-      #expect(try await [a, b] == [true, true], "each read saw the other inside its body")
+        events.list == [
+          "1 begins", "1 ends", "2 begins", "2 ends", "3 begins", "3 ends", "4 begins", "4 ends",
+        ])
     }
   }
 
@@ -98,26 +79,6 @@ import Testing
         } == [1, 3])
     }
   }
-
-  @Test func aReadCancelledWhileQueuedNeverRunsAndItsConnectionServesTheNext() async throws {
-    try await withScratch { folder in
-      let db = try await freshDatabase(folder, readers: 1)
-      let latch = Latch()
-      let ran = Counter()
-      let holder = Task { try await db.read { _ in try latch.hold() } }
-      try await latch.waitEntered()
-      let queued = Task { try await db.read { _ in ran.add() } }
-      try await until { db.queuedReads > 0 }
-      queued.cancel()
-      await #expect(throws: CancellationError.self) { try await queued.value }
-      latch.release()
-      try await holder.value
-      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      #expect(try await count(db) == 1, "the one reader is out of its snapshot")
-      #expect(ran.now == 0)
-    }
-  }
-
   @Test func aThrowEndsAReadAndItsConnectionServesTheNext() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder, readers: 1)
@@ -157,37 +118,6 @@ import Testing
       try await db.vacuum()
       try await db.vacuum()
       #expect(try await count(db) == 2)
-    }
-  }
-
-  // MARK: a write without foreign keys
-
-  @Test func aRebuildThatLeavesARowReferringToNothingIsRolledBackAndNamesIt() async throws {
-    try await withScratch { folder in
-      let db = try await family(folder)
-      let left = SQLiteForeignKeyViolation(table: "children", rowID: 10, parent: "parents")
-      await #expect(throws: SQLiteError.foreignKeyViolations([left])) {
-        try await db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: false) }
-      }
-      #expect(try await children(db) == [10])
-      let names = try await db.read { tx in
-        try tx.rows("SELECT \"name\" FROM pragma_table_info('parents')").map {
-          try $0["name"] as String
-        }
-      }
-      #expect(names == ["id"], "the rebuild was rolled back whole")
-      // enforced again after the throw
-      let refused = await #expect(throws: SQLiteError.self) {
-        try await db.write { tx in
-          try tx.execute("INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)")
-        }
-      }
-      if case .constraint = refused {
-      } else {
-        Issue.record(
-          "the insert of a child whose parent is not there threw \(String(describing: refused)), want .constraint"
-        )
-      }
     }
   }
 

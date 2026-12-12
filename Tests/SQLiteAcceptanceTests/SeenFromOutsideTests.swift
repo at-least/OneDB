@@ -224,3 +224,72 @@ extension FileTests {
     }
   }
 }
+
+extension FileTests {
+  /// Every connection's file is closed once the database is let go, the statements each kept with it.
+  @Test func aDatabaseLetGoHoldsNoFileOpen() async throws {
+    try await withScratch { folder in
+      do {
+        let db = try await freshDatabase(folder)
+        try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
+        for _ in 0..<8 { #expect(try await count(db) == 1) }
+        #expect(openPaths().contains { $0.contains(folder.lastPathComponent) })
+      }
+      try await until { !openPaths().contains { $0.contains(folder.lastPathComponent) } }
+    }
+  }
+}
+
+extension StatementTests {
+  /// A `row` refused at its second row leaves its statement after the first: the next run of the same text starts
+  /// over, with the values of its own call.
+  @Test func aStatementLeftAfterItsFirstRowRunsAgainFromItsStartWithItsNewValues() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      @Sendable func over(_ least: Int64) -> SQL {
+        "SELECT \"x\" FROM \"t\" WHERE \"x\" >= \(least) ORDER BY \"x\""
+      }
+      let seen = try await db.write { tx in
+        for x in [1, 2, 3] as [Int64] { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(x))") }
+        #expect(throws: SQLiteError.severalRows(sql: over(0).text)) { _ = try tx.row(over(1)) }
+        return try [over(1), over(3), over(2)].map { sql in
+          try tx.rows(sql).map { try $0["x"] as Int64 }
+        }
+      }
+      #expect(seen == [[1, 2, 3], [3], [2, 3]])
+    }
+  }
+}
+
+extension TransactionTests {
+  /// Each of two reads waits inside its body for the other to enter.
+  @Test func readsRunSideBySide() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let one = DispatchSemaphore(value: 0)
+      let two = DispatchSemaphore(value: 0)
+      async let a = db.read { _ in
+        one.signal()
+        return waited(two)
+      }
+      async let b = db.read { _ in
+        two.signal()
+        return waited(one)
+      }
+      #expect(try await [a, b] == [true, true], "whether each read saw the other inside its body")
+    }
+  }
+}
+
+extension StatementTests {
+  /// A reader connection judges its statements as the writer does.
+  @Test(arguments: ["PRAGMA query_only = OFF", "PRAGMA foreign_keys = OFF"])
+  func aReadsStatementThatWouldChangeItsConnectionIsRefused(_ setting: String) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      await #expect(throws: SQLiteError.connectionSetting(sql: setting)) {
+        _ = try await db.read { tx in try tx.rows(SQL(trusted: setting)) }
+      }
+    }
+  }
+}

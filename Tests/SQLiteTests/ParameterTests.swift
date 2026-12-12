@@ -4,12 +4,6 @@ import Testing
 @testable import SQLite
 
 @Suite struct ParameterTests {
-  @Test func theValuesNamesInTheirOrderAndNoneElseAreNoFault() {
-    #expect(SQL.parameterFault(names: [], valueCount: 0) == nil)
-    #expect(SQL.parameterFault(names: [":value1"], valueCount: 1) == nil)
-    #expect(SQL.parameterFault(names: [":value1", ":value2", ":value3"], valueCount: 3) == nil)
-  }
-
   @Test func aValueThatIsNoParameterIsNamedTheLowestFirst() {
     #expect(
       SQL.parameterFault(names: [":value1", ":value3"], valueCount: 3)

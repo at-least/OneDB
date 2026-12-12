@@ -364,3 +364,43 @@ import Testing
     }
   }
 }
+
+extension TransactionTests {
+  @Test func aRebuildNamesEveryRowItLeftReferringToNothing() async throws {
+    try await withScratch { folder in
+      let db = try await family(folder)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 1)")
+      }
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: false) }
+      }
+      guard case .foreignKeyViolations(let left) = refused else {
+        Issue.record(
+          "the rebuild that copies no parent threw \(String(describing: refused)), want .foreignKeyViolations"
+        )
+        return
+      }
+      #expect(left.map(\.rowID).sorted { ($0 ?? 0) < ($1 ?? 0) } == [10, 11])
+    }
+  }
+
+  @Test func aBodyThatSwallowedTheRollbackIsToldInWordsThatNothingWasCommitted() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute(
+          "CREATE TRIGGER \"no9\" BEFORE INSERT ON \"t\" WHEN NEW.\"x\" = 9 BEGIN SELECT RAISE(ROLLBACK, 'no 9'); END"
+        )
+      }
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in
+          do { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (9)") } catch {}
+        }
+      }
+      let words = refused?.description ?? ""
+      #expect(words.contains("so nothing was committed"), "it says: \(words)")
+      #expect(!words.contains("COMMIT"), "it says: \(words)")
+    }
+  }
+}
