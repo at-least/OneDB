@@ -22,7 +22,8 @@ public enum SQLiteValue: Hashable, Sendable {
 /// A type bound to a parameter and read from a column. Internal, so the set is closed: `SQL`'s interpolations and
 /// `SQLiteRow`'s subscripts name each type.
 protocol SQLiteConvertible: Sendable {
-  var sqliteValue: SQLiteValue { get throws(SQLiteError) }
+  /// The value as SQLite stores it; a Date outside the years of its stored form has none.
+  var sqliteValue: SQLiteValue { get throws(DateOutOfRange) }
   init?(sqliteValue: SQLiteValue)
   static var sqliteTypeName: String { get }
 }
@@ -100,10 +101,8 @@ extension Data: SQLiteConvertible {
 
 extension Date: SQLiteConvertible {
   var sqliteValue: SQLiteValue {
-    get throws(SQLiteError) {
-      guard let text = StoredTime.text(self) else {
-        throw .dateOutOfRange(self, sql: "", valueNumber: 0)
-      }
+    get throws(DateOutOfRange) {
+      guard let text = StoredTime.text(self) else { throw DateOutOfRange(date: self) }
       return .text(text)
     }
   }
@@ -114,6 +113,12 @@ extension Date: SQLiteConvertible {
   static var sqliteTypeName: String { "Date" }
 }
 
+/// A Date with no stored form. Whoever binds it knows its statement and its number there, and throws
+/// `SQLiteError.dateOutOfRange` with them.
+struct DateOutOfRange: Error {
+  let date: Date
+}
+
 /// GRDB's stored form of a Date, byte for byte: the millisecond rounded half up, as GRDB's DateFormatter writes it, in
 /// the proleptic Gregorian calendar, which GRDB's agrees with from 1583 on. Years 1601 to 9999 alone: outside them
 /// GRDB counts by the Julian calendar or writes five digits. A text reads back as the double nearest its millisecond
@@ -121,7 +126,7 @@ extension Date: SQLiteConvertible {
 /// of 2001-01-01, where its Date, made by Foundation's Calendar from components with a nanosecond field, is up to
 /// 4.7e-10 seconds off (measured on Linux x86_64). Tests/TestSupport/Goldens/grdb-dates.tsv is GRDB's own text and
 /// read-back for 9,009 instants; the five it has in that span GRDB reads back as the nearest double too.
-enum StoredTime {
+private enum StoredTime {
   private static let millisecondsFrom1970To1601: Int64 = -11_644_473_600_000
   private static let millisecondsFrom1970ToEndOf9999: Int64 = 253_402_300_799_999
   private static let secondsFrom1970To2001: Int64 = 978_307_200

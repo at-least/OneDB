@@ -27,13 +27,4 @@ import Testing
     #expect(verdict(action) == .deny(.connectionSetting))
     #expect(verdict(action, mode: .own) == .allow)
   }
-
-  /// SQLite ends a parse at its first denial, so no statement shows this order: the report keeps it all the same.
-  @Test func aReportNamesTransactionControlBeforeAConnectionSetting() {
-    var report = ParseReport()
-    report.note(.deny(.connectionSetting))
-    report.note(.deny(.transactionControl))
-    report.note(.deny(.connectionSetting))
-    #expect(report.refusal == .transactionControl)
-  }
 }

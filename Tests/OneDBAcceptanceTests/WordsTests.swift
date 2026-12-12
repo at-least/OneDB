@@ -137,6 +137,33 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
     }
   }
 
+  @Test func aValueInTheBodyOfATriggerOrAViewIsToldThatItTakesNone() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let limit: Int64 = 9
+      let refusals: [(SQL, String)] = [
+        (
+          "CREATE TRIGGER \"no9\" BEFORE INSERT ON \"t\" WHEN NEW.\"x\" = \(limit) BEGIN SELECT RAISE(ABORT, 'no 9'); END",
+          "trigger cannot use variables"
+        ),
+        (
+          "CREATE VIEW \"large\" AS SELECT \"x\" FROM \"t\" WHERE \"x\" > \(limit)",
+          "parameters are not allowed in views"
+        ),
+      ]
+      for (sql, sqlitesWords) in refusals {
+        let refused = await #expect(throws: SQLiteError.self) {
+          try await db.write { tx in try tx.execute(sql) }
+        }
+        let words = refused?.description ?? ""
+        #expect(
+          words
+            == "SQLite failed (1): \(sqlitesWords), for `\(sql.text)`; the body of a trigger or a view takes no value: write an integer there as \\(literal:), any other in the SQL itself",
+          "a value interpolated there says: \(words)")
+      }
+    }
+  }
+
   @Test func aRowidReadFromATableWithoutOneIsNotToldOfInsert() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

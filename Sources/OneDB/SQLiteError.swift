@@ -17,7 +17,7 @@ public enum SQLiteStep: Hashable, Sendable {
   case openCheck
 
   /// Where it was, in an error's words; `sql` is the caller's statement.
-  func place(_ sql: String) -> String {
+  fileprivate func place(_ sql: String) -> String {
     switch self {
     case .statement: "for \(quoted(sql))"
     case .beginWrite: "while starting the write"

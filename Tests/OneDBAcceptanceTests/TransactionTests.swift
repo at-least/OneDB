@@ -320,6 +320,39 @@ extension TransactionTests {
     }
   }
 
+  @Test func aRebuildListsTheRowsItLeftByTableThenByRowid() async throws {
+    try await withScratch { folder in
+      let db = try await family(folder)
+      try await db.write { tx in
+        // enough tables that SQLite keeps them by hash: it checks them in that order, which is not this one
+        for table in ["b", "a", "kin", "zebras", "apes", "moles", "c2", "q"] {
+          try tx.execute(
+            "CREATE TABLE \(identifier: table) (\"id\" INTEGER PRIMARY KEY, \"parent\" INTEGER NOT NULL REFERENCES \"parents\"(\"id\")) STRICT"
+          )
+          for id in [2, 1] {
+            try tx.execute(
+              "INSERT INTO \(identifier: table) (\"id\", \"parent\") VALUES (\(id), 1)")
+          }
+        }
+      }
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: false) }
+      }
+      guard case .foreignKeyViolations(let left) = refused else {
+        Issue.record(
+          "the rebuild that copies no parent threw \(String(describing: refused)), want .foreignKeyViolations"
+        )
+        return
+      }
+      let got = left.map { "\($0.table) \($0.rowID ?? -1)" }
+      let want = [
+        "a 1", "a 2", "apes 1", "apes 2", "b 1", "b 2", "c2 1", "c2 2", "children 10", "kin 1",
+        "kin 2", "moles 1", "moles 2", "q 1", "q 2", "zebras 1", "zebras 2",
+      ]
+      #expect(got == want, "the rows left referring to nothing are listed as \(got), want \(want)")
+    }
+  }
+
   @Test func aRebuildThatLeavesMoreRowsThanAreListedSaysTheListStops() async throws {
     try await withScratch { folder in
       let db = try await family(folder)

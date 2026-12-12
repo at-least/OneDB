@@ -76,7 +76,7 @@ final class Lane: Sendable {
           if !enqueue({ job.run(on: $0) }) { job.refuse(SQLiteError.closed) }
         }
       } onCancel: {
-        job.cancel()
+        job.refuse(CancellationError())
       }
     }
   }
@@ -155,8 +155,6 @@ private final class Job<T: Sendable>: @unchecked Sendable {
       return true
     }
   }
-
-  func cancel() { refuse(CancellationError()) }
 
   /// Ends a job that has not started with `error`; one running or finished is left as it is.
   func refuse(_ error: any Error) {

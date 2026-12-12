@@ -59,23 +59,26 @@ import Testing
       let connection = try Connection(
         path: folder.appending(path: "kept.db").path, writer: true, busyTimeout: .seconds(1))
       defer { connection.close() }
-      _ = try connection.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT", binding: [])
+      @discardableResult func execute(_ sql: String) throws -> Connection.Executed {
+        try connection.execute(sql, binding: [], pieces: [sql])
+      }
+      try execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
       let first = "INSERT INTO \"t\" (\"x\") VALUES (0)"
       let again = "UPDATE \"t\" SET \"x\" = \"x\" WHERE \"x\" < 0"
       // the CREATE, `again` and the INSERTs fill the limit exactly; `again` runs after each, so it is never the one
       // used longest ago, though it was prepared before them all
-      _ = try connection.execute(again, binding: [])
+      try execute(again)
       for n in 0..<(Connection.keptLimit - 2) {
-        _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (\(n))", binding: [])
-        _ = try connection.execute(again, binding: [])
+        try execute("INSERT INTO \"t\" (\"x\") VALUES (\(n))")
+        try execute(again)
       }
       #expect(connection.keptCount == Connection.keptLimit)
-      _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (-1)", binding: [])
-      _ = try connection.execute("INSERT INTO \"t\" (\"x\") VALUES (-2)", binding: [])
+      try execute("INSERT INTO \"t\" (\"x\") VALUES (-1)")
+      try execute("INSERT INTO \"t\" (\"x\") VALUES (-2)")
       #expect(connection.keptCount == Connection.keptLimit)
       #expect(connection.keeps(again))
       #expect(!connection.keeps(first))
-      #expect(try connection.execute(first, binding: []) == 1)
+      #expect(try execute(first) == .changed(1))
       #expect(connection.keptCount == Connection.keptLimit)
     }
   }

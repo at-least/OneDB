@@ -70,6 +70,44 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     return .handParameter
   }
 
+  /// The highest number SQLite gives a parameter: its own limit, which the package leaves as it is.
+  static let highestParameterNumber = 32766
+
+  /// The text of `pieces` for a second parse, which shows a parameter written by hand that the first hides behind a
+  /// value's own: each value stands apart from the text, as a parameter numbered above every value's own (`?4`
+  /// for the first of three), so that any parameter numbered or named as a value's was written by hand. Past half
+  /// of SQLite's parameter numbers the values cannot be moved above themselves: NULL stands in each one's place,
+  /// so that any parameter at all was written by hand. Nil with no value: no parameter is hidden behind one.
+  static func valuesApart(in pieces: [String]) -> (text: String, asParameters: Bool)? {
+    let valueCount = pieces.count - 1
+    guard valueCount > 0 else { return nil }
+    let asParameters = valueCount * 2 <= highestParameterNumber
+    var text = pieces[0]
+    for (n, piece) in pieces.dropFirst().enumerated() {
+      text += (asParameters ? " ?\(valueCount + n + 1) " : " NULL ") + piece
+    }
+    return (text, asParameters)
+  }
+
+  /// Whether a statement of `valueCount` values holds a parameter written by hand that takes a value's own, which
+  /// `parameterFault` cannot see. `names` are the statement's parameter names; `namesApart` those of
+  /// `valuesApart`'s text, nil where SQLite refused that text; `apartAsParameters` is what `valuesApart` answered.
+  static func writesAValuesParameterByHand(
+    valueCount: Int, names: [String?], namesApart: [String?]?, apartAsParameters: Bool
+  ) -> Bool {
+    let own = (0..<valueCount).map { parameter($0 + 1) }
+    guard let namesApart else {
+      // the statement stands only with a value's name in it: a value is part of a quoted name. With every value's
+      // parameter there all the same, one of them was written by hand; with one missing, the bind names it
+      let found = Set(names.compactMap { $0 })
+      return names.count == valueCount && own.allSatisfy(found.contains)
+    }
+    guard apartAsParameters else { return !namesApart.isEmpty }
+    // a value's own number holds a `?1` written by hand, and a value's own name is there only written by hand
+    return namesApart.prefix(valueCount).contains { $0 != nil }
+      || !Set(namesApart.compactMap { $0 }).isDisjoint(with: own)
+  }
+
   public init(stringLiteral value: StaticString) {
     self.init(pieces: [value.description], binds: [])
   }

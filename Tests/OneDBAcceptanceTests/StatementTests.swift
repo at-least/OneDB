@@ -441,6 +441,23 @@ import Testing
     }
   }
 
+  @Test func aRefusedSettingTheBodyCatchesLeavesTheWriteToCommit() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        #expect(throws: SQLiteError.connectionSetting(sql: "PRAGMA foreign_keys = OFF")) {
+          try tx.execute("PRAGMA foreign_keys = OFF")
+        }
+        #expect(throws: SQLiteError.connectionSetting(sql: "CREATE TEMP TABLE \"mine\" (\"x\")")) {
+          try tx.execute("CREATE TEMP TABLE \"mine\" (\"x\")")
+        }
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+      }
+      let got = try await count(db)
+      #expect(got == 1, "the write whose body caught two refused settings left \(got) rows, want 1")
+    }
+  }
+
   @Test func anOpenThatFailsLeavesNoFileOpen() async throws {
     try await withScratch { folder in
       let name = "read-only-\(UUID().uuidString).db"

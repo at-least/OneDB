@@ -102,23 +102,18 @@ public final class SQLiteDatabase: Sendable {
   /// size of the largest write since, and goes at `close()`. Returns whether the file has its new size already.
   @discardableResult
   public func vacuum() async throws -> Bool {
-    try await writer.perform { connection in
-      try connection.control("VACUUM", during: .vacuum)
-      // the rebuilt pages are in the log until a checkpoint
-      return try connection.checkpoint(during: .vacuum)
-    }
+    try await writer.perform { connection in try connection.vacuum() }
   }
 
   private static func write<T>(
     on connection: Connection, checkingForeignKeys: Bool, _ body: (SQLiteWriteTx) throws -> T
   ) throws -> T {
     try connection.control("BEGIN IMMEDIATE", during: .beginWrite)
-    let notes = WriteNotes()
-    let tx = SQLiteWriteTx(connection, notes: notes)
+    let tx = SQLiteWriteTx(connection)
     do {
       let value = try run(body, with: tx)
       guard connection.isInTransaction else { throw SQLiteError.rolledBack(sql: nil) }
-      if let sql = notes.madeTemporary { throw SQLiteError.connectionSetting(sql: sql) }
+      if let sql = tx.madeTemporary { throw SQLiteError.connectionSetting(sql: sql) }
       if checkingForeignKeys {
         let violations = try connection.foreignKeyViolations()
         guard violations.isEmpty else { throw SQLiteError.foreignKeyViolations(violations) }
@@ -157,8 +152,7 @@ public final class SQLiteDatabase: Sendable {
   public func read<T: Sendable>(_ body: @Sendable (SQLiteReadTx) throws -> T) async throws -> T {
     try await readers.perform { connection in
       try connection.control("BEGIN DEFERRED", during: .beginRead)
-      // no notes: a read makes nothing temporary
-      let tx = SQLiteReadTx(connection, notes: nil)
+      let tx = SQLiteReadTx(connection, readOnly: true)
       do {
         // a deferred BEGIN takes no snapshot until the first read: read now, so the snapshot is the body's start
         _ = try connection.pragma("PRAGMA schema_version", during: .beginRead)
@@ -186,20 +180,16 @@ public final class SQLiteDatabase: Sendable {
   }
 }
 
-final class WriteNotes {
-  var madeTemporary: String?
-}
-
 /// A read's access to its snapshot, given only to `read`'s body (and, as `SQLiteWriteTx`, to `write`'s). It is not
 /// Sendable, so it cannot be captured by a Task, and it refuses every use once its body has returned.
 public class SQLiteReadTx {
   private var connection: Connection?
-  /// What a write notes for its commit. Nil in a read: every call that returns rows passes `readOnly` by it.
-  fileprivate let notes: WriteNotes?
+  /// Whether a statement that writes is refused (`writeInRead`): true of a read's, false of a write's.
+  private let isReadOnly: Bool
 
-  fileprivate init(_ connection: Connection, notes: WriteNotes?) {
+  fileprivate init(_ connection: Connection, readOnly: Bool) {
     self.connection = connection
-    self.notes = notes
+    isReadOnly = readOnly
   }
 
   fileprivate func end() { connection = nil }
@@ -212,18 +202,13 @@ public class SQLiteReadTx {
 
   /// Every row of one statement that returns rows.
   public func rows(_ sql: SQL) throws(SQLiteError) -> [SQLiteRow] {
-    try connection(for: sql.text).rows(
-      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: notes == nil, atMostOne: false,
-      oneColumn: false)
+    try rows(sql, atMostOne: false, oneColumn: false)
   }
 
   /// The one row of a statement that returns at most one, or nil; a second row is refused (`severalRows`), never
   /// dropped.
   public func row(_ sql: SQL) throws(SQLiteError) -> SQLiteRow? {
-    try connection(for: sql.text).rows(
-      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: notes == nil, atMostOne: true,
-      oneColumn: false
-    ).first
+    try rows(sql, atMostOne: true, oneColumn: false).first
   }
 
   /// The one value of a statement that returns one column and at most one row, as the type the place it is read
@@ -270,22 +255,26 @@ public class SQLiteReadTx {
   )
   public func values<T>(_ sql: SQL) throws(SQLiteError) -> T { fatalError("unavailable") }
 
-  fileprivate func rowsOfOneColumn(_ sql: SQL, atMostOne: Bool) throws(SQLiteError) -> [SQLiteRow] {
+  fileprivate func rows(_ sql: SQL, atMostOne: Bool, oneColumn: Bool) throws(SQLiteError)
+    -> [SQLiteRow]
+  {
     try connection(for: sql.text).rows(
-      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: notes == nil,
-      atMostOne: atMostOne, oneColumn: true)
+      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: isReadOnly, atMostOne: atMostOne,
+      oneColumn: oneColumn)
   }
 
   private func one<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> T? {
-    try rowsOfOneColumn(sql, atMostOne: true).first?.onlyOptional()
+    try rows(sql, atMostOne: true, oneColumn: true).first?.onlyOptional()
   }
 
   private func column<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> [T] {
-    try rowsOfOneColumn(sql, atMostOne: false).map { row throws(SQLiteError) in try row.only() }
+    try rows(sql, atMostOne: false, oneColumn: true).map { row throws(SQLiteError) in
+      try row.only()
+    }
   }
 
   private func optionalColumn<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> [T?] {
-    try rowsOfOneColumn(sql, atMostOne: false).map { row throws(SQLiteError) in
+    try rows(sql, atMostOne: false, oneColumn: true).map { row throws(SQLiteError) in
       try row.onlyOptional()
     }
   }
@@ -340,16 +329,26 @@ public class SQLiteReadTx {
 
 /// A write's access to its transaction, given only to `write`'s body.
 public final class SQLiteWriteTx: SQLiteReadTx {
-  fileprivate init(_ connection: Connection, notes: WriteNotes) {
-    super.init(connection, notes: notes)
+  /// The first statement of the body that made a table, a view or a trigger in the temporary schema. The commit
+  /// refuses it as its `execute` did: a body that caught that refusal keeps nothing outside the file.
+  fileprivate var madeTemporary: String?
+
+  fileprivate init(_ connection: Connection) {
+    super.init(connection, readOnly: false)
   }
 
   /// Runs one statement that returns no rows; the rows it changed itself (a trigger's and a cascade's not counted;
   /// 0 for a statement that is no INSERT, UPDATE or DELETE).
   @discardableResult
   public func execute(_ sql: SQL) throws(SQLiteError) -> Int {
-    try connection(for: sql.text).execute(
-      sql.text, binding: sql.binds, pieces: sql.pieces, notes: notes)
+    let executed = try connection(for: sql.text).execute(
+      sql.text, binding: sql.binds, pieces: sql.pieces)
+    switch executed {
+    case .changed(let rows): return rows
+    case .madeTemporary:
+      if madeTemporary == nil { madeTemporary = sql.text }
+      throw .connectionSetting(sql: sql.text)
+    }
   }
 
   /// Runs one INSERT of one row and returns the row's id: the statement, which begins with INSERT or REPLACE and
@@ -365,7 +364,7 @@ public final class SQLiteWriteTx: SQLiteReadTx {
     let returning: SQL = "\(sql: sql)\(sql: SQL(trusted: SQL.returningRowid))"
     let inserted: [SQLiteRow]
     do throws(SQLiteError) {
-      inserted = try rowsOfOneColumn(returning, atMostOne: true)
+      inserted = try rows(returning, atMostOne: true, oneColumn: true)
     } catch .failed(let failure) where failure.message.hasPrefix("near \"RETURNING\"") {
       throw .notAnInsert(sql: sql.text)
     }
