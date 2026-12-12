@@ -278,6 +278,30 @@ extension FileTests {
     }
   }
 
+  /// SQLite leaves a deleted row's bytes in its page unless it is built to overwrite them (`secure_delete`).
+  @Test func aDeletedRowsTextIsNoLongerInTheFile() async throws {
+    try await withScratch { folder in
+      let file = folder.appending(path: "test.db")
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"notes\" (\"body\" TEXT NOT NULL) STRICT")
+      }
+      let secret = "a-text-to-forget-" + String(repeating: "z", count: 40)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"notes\" (\"body\") VALUES (\("kept"))")
+        try tx.execute("INSERT INTO \"notes\" (\"body\") VALUES (\(secret))")
+      }
+      try await db.write { tx in try tx.execute("DELETE FROM \"notes\" WHERE \"body\" = \(secret)")
+      }
+      // the log goes into the file and is removed: what is left is the database alone
+      await db.close()
+      #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
+      let bytes = try Data(contentsOf: file)
+      #expect(bytes.range(of: Data("kept".utf8)) != nil)
+      #expect(bytes.range(of: Data(secret.utf8)) == nil, "the deleted text is still in the file")
+    }
+  }
+
   @Test func aCallAfterCloseIsRefusedAndToldSo() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

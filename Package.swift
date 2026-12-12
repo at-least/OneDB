@@ -23,6 +23,9 @@ let package = Package(
         .define("SQLITE_OMIT_SHARED_CACHE"),
         // no allocation statistics: SQLite's own recommendation, a lock fewer per malloc
         .define("SQLITE_DEFAULT_MEMSTATUS", to: "0"),
+        // a deleted row's bytes are overwritten with zeros: without it they stay in the file's pages, where a
+        // program reading the file finds a text its owner removed (a body cannot set the PRAGMA)
+        .define("SQLITE_SECURE_DELETE"),
         // POSIX advisory locks on every platform (Apple's default would pick a style by file system)
         .define("SQLITE_ENABLE_LOCKING_STYLE", to: "0"),
         .define("NDEBUG", .when(configuration: .release)),

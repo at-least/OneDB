@@ -51,7 +51,9 @@ let names: [String] = try await db.read { tx in
   used longest ago dropped first: a loop of one INSERT parses it once.
 - A `Date` is stored as the text `YYYY-MM-DD HH:MM:SS.SSS` in UTC, to the millisecond: it sorts as text and reads
   plainly in the `sqlite3` program.
-- Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a ten-second wait for
+- Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a deleted row's
+  bytes overwritten with zeros (`secure_delete`; the log file beside the database keeps earlier pages until
+  `close()`), a ten-second wait for
   another connection's lock before `SQLiteError.busy`. A body cannot change them; it sets only
   `PRAGMA user_version` and `PRAGMA defer_foreign_keys`.
 - Not here, on purpose: a migrator, a query builder, record mapping, savepoints, custom SQL functions, `ATTACH`,
