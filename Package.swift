@@ -4,7 +4,7 @@ import PackageDescription
 let strict: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
 let package = Package(
-  name: "swift-onedb",
+  name: "OneDB",
   platforms: [.macOS("26.0"), .iOS("26.0")],
   products: [.library(name: "OneDB", targets: ["OneDB"])],
   targets: [

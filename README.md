@@ -1,4 +1,4 @@
-# swift-onedb
+# OneDB
 
 Agents write this project entirely, and it is fully optimized for agent vibe coding, debugging and RSI. This README is
 the one file written for a human; every other file is written by an agent for agents.
@@ -9,7 +9,7 @@ in WAL mode, owned by the package and never handed out. It carries its own SQLit
 ## Use
 
 ```swift
-.package(url: "git@github.com:newlix/swift-onedb.git", exact: "0.3.0")   // product "OneDB"
+.package(url: "git@github.com:newlix/OneDB.git", exact: "0.3.0")   // product "OneDB"
 
 import OneDB
 

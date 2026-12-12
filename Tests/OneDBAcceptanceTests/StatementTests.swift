@@ -389,7 +389,7 @@ import Testing
   }
 
   @Test func aFileNameIsAPathNeverAURI() async throws {
-    let name = "file:swift-onedb-test-\(UUID().uuidString).db?mode=ro"
+    let name = "file:OneDB-test-\(UUID().uuidString).db?mode=ro"
     let literal = URL(filePath: FileManager.default.currentDirectoryPath).appending(path: name).path
     defer {
       for suffix in ["", "-wal", "-shm"] {

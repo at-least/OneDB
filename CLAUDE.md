@@ -1,4 +1,4 @@
-# swift-onedb
+# OneDB
 
 - The gate is `scripts/gate.sh`: run it before each commit. Built and gated on lab (x86_64).
 - Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h, NOTICE's first section and

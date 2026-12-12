@@ -6,7 +6,7 @@
 # Then run the gate: `PRAGMA compile_options` and the version tests say what the new release changed.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/swift-onedb-update.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/OneDB-update.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 curl -sS -m 60 -o "$work/download.html" https://sqlite.org/download.html
@@ -44,7 +44,7 @@ EOF
 
 notice=$root/NOTICE
 {
-  echo "swift-onedb carries SQLite $version (https://sqlite.org), released $released, source id"
+  echo "OneDB carries SQLite $version (https://sqlite.org), released $released, source id"
   echo "$source_id."
   echo "Sources/CSQLite/sqlite3.c and Sources/CSQLite/include/sqlite3.h are the amalgamation's, untouched:"
   echo "  $url ($size bytes)"

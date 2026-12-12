@@ -1,4 +1,4 @@
-swift-onedb carries SQLite 3.55.0 (https://sqlite.org), released 2026-12-07, source id
+OneDB carries SQLite 3.55.0 (https://sqlite.org), released 2026-12-07, source id
 2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985.
 Sources/CSQLite/sqlite3.c and Sources/CSQLite/include/sqlite3.h are the amalgamation's, untouched:
   https://sqlite.org/2026/sqlite-amalgamation-3550000.zip (3076745 bytes)
@@ -17,5 +17,5 @@ that its user mean well:
 
 Where a lawyer still wants a license, sqlite.org sells a warranty of title; this package needs none.
 
-swift-onedb's own files (everything outside Sources/CSQLite/sqlite3.c and Sources/CSQLite/include/sqlite3.h)
+OneDB's own files (everything outside Sources/CSQLite/sqlite3.c and Sources/CSQLite/include/sqlite3.h)
 are the owner's, and are dedicated to the public domain likewise.
