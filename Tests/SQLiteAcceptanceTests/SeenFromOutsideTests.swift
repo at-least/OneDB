@@ -161,6 +161,24 @@ extension StatementTests {
   }
 }
 
+extension SQLTests {
+  /// Past half of the parameters SQLite numbers, a `?1` by hand would take the first value in silence.
+  @Test func aParameterByHandIsRefusedAmongMoreValuesThanHalfOfSQLitesLimit() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      // 16384 values, by doubling
+      var list: SQL = "\(0)"
+      for _ in 0..<14 { list = "\(sql: list), \(sql: list)" }
+      let whole: SQL = "SELECT 1 AS \"x\" WHERE \(0) IN (\(sql: list))"
+      let byHand: SQL = "SELECT 1 AS \"x\" WHERE \(0) IN (\(sql: list), ?1)"
+      #expect(try await db.read { tx in try tx.rows(whole).count } == 1)
+      await #expect(throws: SQLiteError.handParameter(sql: byHand.text)) {
+        _ = try await db.read { tx in try tx.rows(byHand) }
+      }
+    }
+  }
+}
+
 extension FileTests {
   /// SQLite would open it for reading and refuse only the first write.
   @Test func aFileThisProcessMayNotWriteIsRefusedWhenOpened() async throws {

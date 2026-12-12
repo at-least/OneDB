@@ -266,11 +266,13 @@ final class Connection: @unchecked Sendable {
   /// hand. A quoted string or a comment that holds such a name is no parameter, and is left alone.
   private func writesAParameterByHand(_ pieces: [String], in made: OpaquePointer) -> Bool {
     let valueCount = pieces.count - 1
-    // SQLite numbers parameters up to 32766: past half of that the values cannot be moved above themselves
-    guard valueCount > 0, valueCount * 2 <= 32766 else { return false }
+    guard valueCount > 0 else { return false }
+    // SQLite numbers parameters up to 32766: past half of that the values cannot be moved above themselves, and
+    // NULL stands in each one's place, so that any parameter left in the text was written by hand
+    let movable = valueCount * 2 <= 32766
     var apart = pieces[0]
     for (n, piece) in pieces.dropFirst().enumerated() {
-      apart += " ?\(valueCount + n + 1) " + piece
+      apart += (movable ? " ?\(valueCount + n + 1) " : " NULL ") + piece
     }
     var statement: OpaquePointer?
     defer { sqlite3_finalize(statement) }
@@ -284,6 +286,7 @@ final class Connection: @unchecked Sendable {
           sqlite3_bind_parameter_index(made, SQL.parameter($0)) != 0
         }
     }
+    guard movable else { return sqlite3_bind_parameter_count(statement) > 0 }
     return (1...valueCount).contains {
       sqlite3_bind_parameter_name(statement, Int32($0)) != nil
         || sqlite3_bind_parameter_index(statement, SQL.parameter($0)) != 0
