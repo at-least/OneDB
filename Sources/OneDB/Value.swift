@@ -111,10 +111,13 @@ extension Date: SQLiteConvertible {
   static var sqliteTypeName: String { "Date" }
 }
 
-/// GRDB's stored form of a Date, byte for byte and bit for bit (Tests/TestSupport/Goldens/grdb-dates.tsv is GRDB
-/// 7.12.1's own text and read-back): the millisecond rounded half up, as GRDB's DateFormatter writes it, in the
-/// proleptic Gregorian calendar, which GRDB's agrees with from 1583 on. Years 1601 to 9999 alone: outside them GRDB
-/// counts by the Julian calendar or writes five digits.
+/// GRDB's stored form of a Date, byte for byte: the millisecond rounded half up, as GRDB's DateFormatter writes it, in
+/// the proleptic Gregorian calendar, which GRDB's agrees with from 1583 on. Years 1601 to 9999 alone: outside them
+/// GRDB counts by the Julian calendar or writes five digits. A text reads back as the double nearest its millisecond
+/// (one correctly rounded division). GRDB 7.12.1 reads back the same double except within 2^22 seconds (48.5 days)
+/// of 2001-01-01, where its Date, made by Foundation's Calendar from components with a nanosecond field, is up to
+/// 4.7e-10 seconds off (measured on Linux x86_64). Tests/TestSupport/Goldens/grdb-dates.tsv is GRDB's own text and
+/// read-back for 9,009 instants; the five it has in that span GRDB reads back as the nearest double too.
 enum StoredTime {
   private static let millisecondsFrom1970To1601: Int64 = -11_644_473_600_000
   private static let millisecondsFrom1970ToEndOf9999: Int64 = 253_402_300_799_999

@@ -53,6 +53,29 @@ extension ValueTests {
     }
   }
 
+  /// Within 2^22 seconds (48.5 days) of 2001-01-01 GRDB 7.12.1 reads some texts back as a neighbouring double, up
+  /// to 4.7e-10 seconds away; here every text reads back as the double nearest its millisecond. The bits below
+  /// are that quotient, computed outside Swift; GRDB's for these four texts are each one lower.
+  @Test func aStoredTimeNear2001ReadsBackAsTheDoubleNearestItsMillisecond() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let cases: [(text: String, bits: UInt64)] = [
+        ("2001-01-02 11:56:43.892", 0x40ff_97be_45a1_cac1),
+        ("2001-01-09 20:33:57.805", 0x4127_5a6b_9c28_f5c3),
+        ("2000-12-31 08:29:14.861", 0xc0eb_44a4_72b0_20c5),
+        ("2000-12-21 12:37:46.614", 0xc12b_9dca_c5a1_cac1),
+      ]
+      for (text, bits) in cases {
+        let back: Date = try #require(
+          try await db.read { tx in try tx.row("SELECT \(text) AS \"at\"")?["at"] })
+        #expect(back.timeIntervalSinceReferenceDate.bitPattern == bits, "\(text) read back")
+        let again: String? = try await db.read { tx in try tx.row("SELECT \(back) AS \"at\"")?["at"]
+        }
+        #expect(again == text)
+      }
+    }
+  }
+
   @Test func aTextThatIsNoStoredTimeDoesNotReadAsADate() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
