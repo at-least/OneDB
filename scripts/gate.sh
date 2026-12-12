@@ -31,8 +31,9 @@ run format 2m "${format[@]}" lint --strict --parallel --recursive Package.swift 
 run names 1m scripts/names-check.sh .
 run boundary 1m bash -c '! grep -rnE "@testable|import CSQLite" Tests/OneDBAcceptanceTests Tests/TestSupport ||
   { echo "gate: a test that needs an internal is a unit test: move it to Tests/OneDBTests"; exit 1; }'
-run manifest 1m bash -c '! grep -n "unsafeFlags" Package.swift ||
-  { echo "gate: SwiftPM refuses unsafeFlags in a package taken by version: state the setting another way"; exit 1; }'
+run manifest 1m bash -c '! grep -n "unsafeFlags" Package.swift |
+  grep -vF ".unsafeFlags([\"-O2\"], .when(configuration: .debug))" ||
+  { echo "gate: the one unsafeFlags in Package.swift is -O2 for debug, which SwiftPM and Xcode were seen to build in a package taken by version; no other was: state the setting another way"; exit 1; }'
 run waits 1m bash -c '! grep -rnE --include="*.swift" "sleep|\.wait\(\)" Tests ||
   { echo "gate: a test forces its order and bounds its wait: use TestSupport (Latch, until, offPool, waited), which throws when patience runs out"; exit 1; }'
 run build 15m swift build --build-tests

@@ -29,6 +29,10 @@ let package = Package(
         // POSIX advisory locks on every platform (Apple's default would pick a style by file system)
         .define("SQLITE_ENABLE_LOCKING_STYLE", to: "0"),
         .define("NDEBUG", .when(configuration: .release)),
+        // SwiftPM compiles C at -O0 in a debug build, which an app's debug build and its tests would pay on every
+        // statement. No define or pragma makes clang optimize one file, so it is the flag; SwiftPM and Xcode build
+        // a dependency pinned by tag that carries it
+        .unsafeFlags(["-O2"], .when(configuration: .debug)),
       ]),
     .target(name: "OneDB", dependencies: ["CSQLite"], swiftSettings: strict),
     .executableTarget(
