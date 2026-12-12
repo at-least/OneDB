@@ -33,9 +33,20 @@ public final class SQLiteDatabase: Sendable {
   var queuedReads: Int { readers.queuedCount }
   var readerCount: Int { readers.threadCount }
 
+  /// Without `close`, the connections close some time after the last reference goes, each on its own thread.
   deinit {
     writer.close()
     readers.close()
+  }
+
+  /// Closes every connection and returns once the file is no longer open here: the calls already made run first,
+  /// and each made after this one throws `SQLiteError.closed`. The writer closes last, which empties the log file
+  /// beside the database (`-wal`) into it and removes it, where no other process has the file open. A second call
+  /// returns at once.
+  public func close() async {
+    writer.stopTakingCalls()
+    await readers.closeAndWait()
+    await writer.closeAndWait()
   }
 
   /// One IMMEDIATE transaction on the writer connection, `body` its only statements, committed when `body` returns
@@ -86,7 +97,7 @@ public final class SQLiteDatabase: Sendable {
   /// Reads go on beside it and it waits for none. The file has its new size once the log has been copied into it,
   /// which is done before this returns unless a read under way still needs the log: then at a later write. The log
   /// file beside it (`-wal`) is not made smaller, by this or by anything while the database is open: it keeps the
-  /// size of the largest write since, and goes when the database is closed.
+  /// size of the largest write since, and goes at `close()`.
   public func vacuum() async throws {
     try await writer.perform { connection in
       try connection.control("VACUUM")

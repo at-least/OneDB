@@ -229,6 +229,85 @@ extension FileTests {
   }
 }
 
+extension FileTests {
+  @Test func aClosedDatabaseHoldsNoFileOpenAndLeavesTheDatabaseFileAlone() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
+      #expect(try await count(db) == 1)
+      #expect(
+        try FileManager.default.contentsOfDirectory(atPath: folder.path).contains("test.db-wal"))
+      await db.close()
+      #expect(openPaths().filter { $0.contains(folder.lastPathComponent) } == [])
+      #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
+      // a second close returns
+      await db.close()
+      #expect(
+        try await count(try SQLiteDatabase(path: folder.appending(path: "test.db").path)) == 1)
+    }
+  }
+
+  @Test func aCallAfterCloseIsRefusedAndToldSo() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      await db.close()
+      await #expect(throws: SQLiteError.closed) {
+        try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
+      }
+      await #expect(throws: SQLiteError.closed) {
+        _ = try await db.read { tx in try tx.rows("SELECT 1 AS \"x\"") }
+      }
+      await #expect(throws: SQLiteError.closed) { try await db.vacuum() }
+      await #expect(throws: SQLiteError.closed) {
+        try await db.writeWithoutForeignKeys { tx in try tx.execute("DELETE FROM \"t\"") }
+      }
+      #expect(
+        SQLiteError.closed.description
+          == "the database was closed before this call: call close() after the last call, or open the file again with SQLiteDatabase(path:)"
+      )
+    }
+  }
+
+  /// The write under way when close is called runs to its end and commits; close returns only after it.
+  @Test func closeWaitsForTheWriteUnderWayAndRefusesTheCallsMadeAfterIt() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let latch = Latch()
+      let events = Events()
+      let holder = Task {
+        try await db.write { tx in
+          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))")
+          try latch.hold()
+        }
+        events.add("written")
+      }
+      try await latch.waitEntered()
+      let closing = Task {
+        await db.close()
+        events.add("closed")
+      }
+      // close has begun once a call is refused
+      let refusals = Counter()
+      try await until {
+        refusals.now > 0
+      } after: {
+        do { _ = try await db.read { tx in try tx.rows("SELECT 1 AS \"x\"") } } catch SQLiteError
+          .closed
+        {
+          refusals.add()
+        }
+      }
+      #expect(events.list == [])
+      latch.release()
+      try await holder.value
+      await closing.value
+      #expect(events.list == ["written", "closed"])
+      #expect(
+        try await count(try SQLiteDatabase(path: folder.appending(path: "test.db").path)) == 1)
+    }
+  }
+}
+
 extension StatementTests {
   @Test func aStatementLeftAfterItsFirstRowRunsAgainFromItsStartWithItsNewValues() async throws {
     try await withScratch { folder in

@@ -36,7 +36,9 @@ let names: [String] = try await db.read { tx in
   there is no migrator.
 - `db.vacuum()` rebuilds the file to the size its rows need, after a large deletion: SQLite runs VACUUM in no
   transaction, so no body can. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
-  included, until the database is closed (its last reference gone).
+  included, until `await db.close()`.
+- `close()` returns once the file is no longer open here: the calls already made run first, a call after it throws
+  `SQLiteError.closed`. A database never closed closes some time after its last reference goes.
 - `writeWithoutForeignKeys` is a write for a migration that rebuilds a table others reference (create the new one,
   copy, DROP the old, RENAME): foreign keys are not enforced while its body runs, so the DROP deletes no child row.
   Every reference is checked before the commit, and a row left referring to nothing rolls it all back.

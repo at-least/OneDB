@@ -62,6 +62,17 @@ public func until(_ happened: () -> Bool) async throws {
   }
 }
 
+/// Runs `step` again and again until `happened` answers true after one; throws when `patience` ran out.
+public func until(_ happened: () -> Bool, after step: () async throws -> Void) async throws {
+  let deadline = DispatchTime.now() + patience
+  while true {
+    try await step()
+    if happened() { return }
+    if DispatchTime.now() > deadline { throw NeverHappened() }
+    await Task.yield()
+  }
+}
+
 public func offPool(_ semaphore: DispatchSemaphore) async throws {
   let came = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
     DispatchQueue.global().async { continuation.resume(returning: waited(semaphore)) }

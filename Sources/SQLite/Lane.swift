@@ -6,12 +6,24 @@ import Foundation
 import Synchronization
 
 final class Lane: Sendable {
-  private let queue = Mutex<(jobs: [@Sendable (Connection) -> Void], isClosed: Bool)>(([], false))
+  private struct State {
+    var jobs: [@Sendable (Connection) -> Void] = []
+    /// False from the first step of a close: no call is queued after it.
+    var takesCalls = true
+    /// The threads end once no job is queued.
+    var isClosed = false
+    /// The threads that have not closed their connection yet.
+    var openConnections: Int
+    var awaitingClose: [CheckedContinuation<Void, Never>] = []
+  }
+
+  private let queue: Mutex<State>
   private let ready = DispatchSemaphore(value: 0)
   let threadCount: Int
 
   init(_ connections: [Connection], name: String) {
     threadCount = connections.count
+    queue = Mutex(State(openConnections: connections.count))
     for (i, connection) in connections.enumerated() {
       let thread = Thread { [self] in serve(connection) }
       thread.name = "\(name) \(i)"
@@ -21,9 +33,34 @@ final class Lane: Sendable {
     }
   }
 
+  /// From here every call is refused (`SQLiteError.closed`); those already queued still run.
+  func stopTakingCalls() {
+    queue.withLock { $0.takesCalls = false }
+  }
+
+  /// Ends the threads once the queued calls have run; each closes its connection as it ends.
   func close() {
-    queue.withLock { $0.isClosed = true }
-    for _ in 0..<threadCount { ready.signal() }
+    let first = queue.withLock { state in
+      defer {
+        state.takesCalls = false
+        state.isClosed = true
+      }
+      return !state.isClosed
+    }
+    if first { for _ in 0..<threadCount { ready.signal() } }
+  }
+
+  /// `close`, returning once every connection is closed.
+  func closeAndWait() async {
+    close()
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      let alreadyClosed = queue.withLock { state in
+        if state.openConnections == 0 { return true }
+        state.awaitingClose.append(continuation)
+        return false
+      }
+      if alreadyClosed { continuation.resume() }
+    }
   }
 
   func perform<T: Sendable>(_ work: (Connection) throws -> T) async throws -> T {
@@ -36,7 +73,7 @@ final class Lane: Sendable {
             continuation.resume(throwing: CancellationError())
             return
           }
-          enqueue { job.run(on: $0) }
+          if !enqueue({ job.run(on: $0) }) { job.refuse(SQLiteError.closed) }
         }
       } onCancel: {
         job.cancel()
@@ -47,13 +84,15 @@ final class Lane: Sendable {
   /// The tests' way to know a call is waiting; a cancelled job counts until a thread skips it.
   var queuedCount: Int { queue.withLock { $0.jobs.count } }
 
-  private func enqueue(_ job: @escaping @Sendable (Connection) -> Void) {
-    queue.withLock {
-      // no thread is left to run it, and its caller would wait for good
-      precondition(!$0.isClosed, "a call was queued on a database already let go")
-      $0.jobs.append(job)
+  /// False when the lane takes no more calls: no thread would run the job, and its caller would wait for good.
+  private func enqueue(_ job: @escaping @Sendable (Connection) -> Void) -> Bool {
+    let taken = queue.withLock { state in
+      guard state.takesCalls else { return false }
+      state.jobs.append(job)
+      return true
     }
-    ready.signal()
+    if taken { ready.signal() }
+    return taken
   }
 
   /// The lane is closed only once no job is queued.
@@ -75,6 +114,13 @@ final class Lane: Sendable {
       case .nothing: continue
       case .closed:
         connection.close()
+        let waiting = queue.withLock { state in
+          state.openConnections -= 1
+          guard state.openConnections == 0 else { return [CheckedContinuation<Void, Never>]() }
+          defer { state.awaitingClose = [] }
+          return state.awaitingClose
+        }
+        for continuation in waiting { continuation.resume() }
         return
       }
     }
@@ -109,7 +155,10 @@ private final class Job<T: Sendable>: @unchecked Sendable {
     }
   }
 
-  func cancel() {
+  func cancel() { refuse(CancellationError()) }
+
+  /// Ends a job that has not started with `error`; one running or finished is left as it is.
+  func refuse(_ error: any Error) {
     let waiting: CheckedContinuation<T, any Error>? = lock.withLock {
       switch state {
       case .made:
@@ -121,7 +170,7 @@ private final class Job<T: Sendable>: @unchecked Sendable {
       case .cancelledEarly, .running, .finished: return nil
       }
     }
-    waiting?.resume(throwing: CancellationError())
+    waiting?.resume(throwing: error)
   }
 
   func run(on connection: Connection) {
