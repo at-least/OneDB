@@ -1,3 +1,4 @@
+import CSQLite
 import Foundation
 
 public enum SQLiteStep: Hashable, Sendable {
@@ -35,6 +36,12 @@ public struct SQLiteFailure: Hashable, Sendable {
   /// Empty for every step but `statement`: the package's own statements are not the caller's.
   public let sql: String
   public let step: SQLiteStep
+
+  /// The file is of another kind (SQLITE_NOTADB): found when it is opened, so inside `SQLiteError.cannotOpen`.
+  public var isNotADatabase: Bool { code == SQLITE_NOTADB }
+  /// The file is a database whose pages contradict each other (SQLITE_CORRUPT): found by the open or by any later
+  /// statement that reads them, so inside `cannotOpen` or `failed`.
+  public var isCorrupt: Bool { code == SQLITE_CORRUPT }
 }
 
 public struct SQLiteForeignKeyViolation: Hashable, Sendable {
@@ -95,7 +102,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .failed(let failure):
       "SQLite failed (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql))"
         + (failure.message.hasPrefix("near \":value")
-          ? "; if a value stands there where SQLite takes no parameter, write a table's or column's name as \\(identifier:), an integer as \\(literal:)"
+          ? "; if a value stands there where SQLite takes no parameter, write a table's or column's name as \\(identifier:), a part of the statement as \\(sql:), an integer as \\(literal:)"
           : "")
         + (failure.message.hasSuffix("cannot use variables")
           || failure.message == "parameters are not allowed in views"

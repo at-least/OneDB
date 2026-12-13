@@ -230,6 +230,31 @@ extension FileTests {
         return
       }
       #expect(failure.code == 26, "SQLITE_NOTADB")
+      #expect(failure.isNotADatabase)
+      #expect(!failure.isCorrupt)
+    }
+  }
+
+  @Test func aStatementThatMeetsADamagedPageSaysTheFileIsCorrupt() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      let pageSize: Int? = try await db.read { tx in try tx.value("PRAGMA page_size") }
+      await db.close()
+      let path = folder.appending(path: "test.db")
+      var bytes = try Data(contentsOf: path)
+      let secondPage = try #require(pageSize)
+      bytes.replaceSubrange(secondPage..<secondPage + 8, with: Data(repeating: 0xEE, count: 8))
+      try bytes.write(to: path)
+      let damaged = try SQLiteDatabase(path: path.path)
+      let refused = await #expect(throws: SQLiteError.self) { _ = try await count(damaged) }
+      guard case .failed(let failure) = refused else {
+        Issue.record("reading a damaged page threw \(String(describing: refused)), want .failed")
+        return
+      }
+      #expect(failure.isCorrupt, "the code is \(failure.code)")
+      #expect(!failure.isNotADatabase)
+      await damaged.close()
     }
   }
 }

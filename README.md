@@ -83,9 +83,12 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - A list interpolated for `IN (\(ids))` is one parameter whatever its length, with no `json_each` and no JSON of your
   own. Its values are compared as they are: give a TEXT column a `[String]` and an INTEGER column an `[Int64]` or
   `[Int]`.
+- A file SQLite cannot use is told by name on the failure that `cannotOpen` and `failed` carry: `isNotADatabase` (a file
+  of another kind, found when it is opened) and `isCorrupt` (damaged, found by the first statement that meets it).
 - Where SQLite takes no parameter: `\(identifier: name)` writes a table's or column's name, quoted;
   `\(literal: 3)` writes an integer (`PRAGMA user_version = \(literal: 3)`); `\(sql: part)` joins a part kept as a
-  `SQL` value, its values with it.
+  `SQL` value, its values with it. Written `\(part)`, a `String` is a value there as everywhere: `SELECT \(part)`
+  gives back the part's own text, with no error.
 - `EXPLAIN QUERY PLAN \(sql: statement)` through `rows` gives a statement's plan, of one that writes too and in a read
   too: it runs nothing. A list's parameter is a table there (`SCAN json_each`), whatever index serves the rest.
 - A column is read into the type the place asks for, so the place states one: `let n: Int64 = try row["n"]`, or

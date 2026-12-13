@@ -234,4 +234,19 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
         "a reference that cannot be checked says: \(words)")
     }
   }
+
+  @Test func aStringWhereAPartOfAStatementWasMeantIsToldToJoinItAsSQL() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let part = "SELECT 1"
+      let refused = await #expect(throws: SQLiteError.self) {
+        _ = try await db.read { tx in try tx.rows("SELECT * FROM (\(part))") }
+      }
+      let words = refused?.description ?? ""
+      #expect(
+        words
+          == "SQLite failed (1): near \":value1\": syntax error, for `SELECT * FROM (:value1)`; if a value stands there where SQLite takes no parameter, write a table's or column's name as \\(identifier:), a part of the statement as \\(sql:), an integer as \\(literal:)",
+        "a part given as a String says: \(words)")
+    }
+  }
 }
