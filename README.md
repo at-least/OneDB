@@ -45,10 +45,12 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   one row its INSERT made, read with a `RETURNING rowid` it adds; an INSERT that may insert none is run with `row`
   and a RETURNING of its own, which gives nil), and everything a read has.
 - `read` is one snapshot, taken when the body starts: a read whose body asks nothing still waits for a reader and
-  opens a transaction on the file. A read and a write never wait for each other; four reads run side by side, and a
-  fifth waits for one of them. Inside it: `rows` and `row` (at most one row, a second refused), `values` and `value`
-  for a statement of one column (`value` is nil for no row and for NULL), and `prepare`, which checks a statement
-  against the schema and runs nothing: what a test that prepares every statement of a program calls.
+  opens a transaction on the file. A read and a write never wait for each other: a read called while a write is under
+  way has the rows before it, so a screen that shows what was just written awaits the write first, or takes the rows
+  the write's own body read and returned. Four reads run side by side, and a fifth waits for one of them. Inside it:
+  `rows` and `row` (at most one row, a second refused), `values` and `value` for a statement of one column (`value` is
+  nil for no row and for NULL, which `row` tells apart), and `prepare`, which checks a statement against the schema
+  and runs nothing: what a test that prepares every statement of a program calls.
 - The schema's version is kept in `PRAGMA user_version`, read and written inside the write that makes the change:
   there is no migrator.
 - `db.vacuum()` rebuilds the file to the size its rows need, after a large deletion: SQLite runs VACUUM in no

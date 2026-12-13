@@ -214,7 +214,7 @@ public class SQLiteReadTx {
     try rows(sql, atMostOne: true, oneColumn: false).first
   }
 
-  /// Nil for no row and for NULL.
+  /// Nil for no row and for NULL: where the two differ, `row` is nil for no row alone.
   public func value(_ sql: SQL) throws(SQLiteError) -> Int64? { try one(sql) }
   public func value(_ sql: SQL) throws(SQLiteError) -> Int? { try one(sql) }
   public func value(_ sql: SQL) throws(SQLiteError) -> Double? { try one(sql) }
