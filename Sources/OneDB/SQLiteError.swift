@@ -86,6 +86,8 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   /// `sql` is nil when the body returned and there was nothing left to commit.
   case rolledBack(sql: String?)
   case foreignKeyViolations([SQLiteForeignKeyViolation])
+  case noFile(path: String)
+  case fileExists(path: String)
   case cannotOpen(path: String, SQLiteFailure)
 
   /// - Complexity: O(n) in the columns or the violations the error holds.
@@ -162,7 +164,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .dateOutOfRange(let date, let sql, let valueNumber):
       "interpolated value \(valueNumber) (shown as \(SQL.parameter(valueNumber))) of \(quoted(sql)) is the Date \(date.timeIntervalSinceReferenceDate) s since 2001, outside years 1601 to 9999, the stored form's range: interpolate a Date inside them, or nil"
     case .closed:
-      "the database was closed before this call: call close() after the last call, or open the file again with SQLiteDatabase(path:)"
+      "the database was closed before this call: call close() after the last call, or open the file again with SQLiteDatabase(path:file:)"
     case .timedOut(let sql, let limit):
       sql.map {
         "this read reached its limit of \(limit) and was stopped at \(quoted($0)): make it read less (a narrower WHERE, an index that serves it), or give db.read(within:) a longer limit"
@@ -186,6 +188,10 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           ? "; the list stops at \(SQLiteForeignKeyViolation.listLimit) rows, and more may refer so"
           : "")
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
+    case .noFile(let path):
+      "no file is at \(quoted(path)), which was opened as .mustExist: give the path the database is at, or make one there with SQLiteDatabase(path:file: .mustBeNew)"
+    case .fileExists(let path):
+      "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path:file: .mustExist)"
     case .cannotOpen(let path, let failure):
       if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.message)"

@@ -153,7 +153,26 @@ final class Connection: @unchecked Sendable {
     )
   }
 
-  init(path: String, writer: Bool, busyTimeout: Duration) throws(SQLiteError) {
+  convenience init(writing path: String, file: SQLiteFile, busyTimeout: Duration)
+    throws(SQLiteError)
+  {
+    try Self.refuseNoPath(path)
+    if file == .mustBeNew { try Self.makeFile(at: path) }
+    do throws(SQLiteError) {
+      try self.init(
+        path: path, writer: true, makesFile: file == .madeIfMissing, busyTimeout: busyTimeout)
+    } catch {
+      if file == .mustBeNew { unlink(path) }
+      throw error
+    }
+  }
+
+  convenience init(reading path: String, busyTimeout: Duration) throws(SQLiteError) {
+    try Self.refuseNoPath(path)
+    try self.init(path: path, writer: false, makesFile: false, busyTimeout: busyTimeout)
+  }
+
+  private static func refuseNoPath(_ path: String) throws(SQLiteError) {
     // `:memory:` and the empty path would give each connection a database of its own
     guard !path.isEmpty, path != ":memory:" else {
       throw Self.refusedToOpen(
@@ -164,15 +183,37 @@ final class Connection: @unchecked Sendable {
       throw Self.refusedToOpen(
         path, saying: "the path holds a NUL character: give the path of a file on disk")
     }
+  }
+
+  /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there. With the
+  /// permissions SQLite gives a file it makes.
+  private static func makeFile(at path: String) throws(SQLiteError) {
+    let made = open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o644)
+    let reason = errno
+    guard made >= 0 else {
+      if reason == EEXIST { throw .fileExists(path: path) }
+      throw .cannotOpen(
+        path: path,
+        SQLiteFailure(
+          code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
+          message: String(cString: strerror(reason)), sql: "", step: .open))
+    }
+    _ = Foundation.close(made)
+  }
+
+  private init(path: String, writer: Bool, makesFile: Bool, busyTimeout: Duration)
+    throws(SQLiteError)
+  {
     var opened: OpaquePointer?
     let flags =
-      (writer ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READWRITE)
-      | SQLITE_OPEN_NOMUTEX
+      SQLITE_OPEN_READWRITE | (makesFile ? SQLITE_OPEN_CREATE : 0) | SQLITE_OPEN_NOMUTEX
       | SQLITE_OPEN_EXRESCODE
     let code = sqlite3_open_v2(path, &opened, flags, nil)
     guard code == SQLITE_OK, let opened else {
       let message = opened.map { String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
+      let isMissing = !makesFile && opened.map { sqlite3_system_errno($0) } == ENOENT
       sqlite3_close_v2(opened)
+      if isMissing { throw .noFile(path: path) }
       throw .cannotOpen(
         path: path,
         SQLiteFailure(code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open)

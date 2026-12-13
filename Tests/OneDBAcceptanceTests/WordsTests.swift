@@ -199,7 +199,9 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   @Test func aFileSQLiteCannotOpenIsToldWhatAFileNeeds() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "no-such-folder/test.db").path
-      let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      }
       let words = refused?.description ?? ""
       #expect(
         words
@@ -210,7 +212,9 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
 
   @Test func aPathHoldingANULIsToldToNameAFile() async throws {
     let path = "short\0.db"
-    let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+    let refused = #expect(throws: SQLiteError.self) {
+      _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+    }
     let words = refused?.description ?? ""
     #expect(
       words

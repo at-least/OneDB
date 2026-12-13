@@ -8,7 +8,7 @@ guard arguments.count == 2 else {
   FileHandle.standardError.write(Data("usage: OneDBCrashChild <path>\n".utf8))
   exit(2)
 }
-let db = try SQLiteDatabase(path: arguments[1])
+let db = try SQLiteDatabase(path: arguments[1], file: .mustBeNew)
 try await db.write { tx in
   try tx.execute(
     "CREATE TABLE \"t\" (\"id\" INTEGER PRIMARY KEY, \"mark\" TEXT NOT NULL, \"data\" BLOB NOT NULL) STRICT"

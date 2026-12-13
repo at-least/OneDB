@@ -7,7 +7,8 @@ import Testing
 @Suite struct KeptStatementTests {
   private func writer(in folder: URL) throws -> Connection {
     let connection = try Connection(
-      path: folder.appending(path: "kept.db").path, writer: true, busyTimeout: .seconds(1))
+      writing: folder.appending(path: "kept.db").path, file: .madeIfMissing,
+      busyTimeout: .seconds(1))
     try run("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT", on: connection)
     return connection
   }

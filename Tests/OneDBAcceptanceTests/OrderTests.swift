@@ -137,7 +137,8 @@ extension TransactionTests {
   @Test func aWriteThatWaitedTenSecondsForAnotherConnectionsLockIsBusyAndToldSo() async throws {
     try await withScratch { folder in
       let holding = try await freshDatabase(folder)
-      let waiting = try SQLiteDatabase(path: folder.appending(path: "test.db").path)
+      let waiting = try SQLiteDatabase(
+        path: folder.appending(path: "test.db").path, file: .madeIfMissing)
       let held = Latch()
       let holder = Task { try await holding.write { _ in try held.hold() } }
       try await held.waitEntered()
@@ -170,7 +171,8 @@ extension TransactionTests {
   {
     try await withScratch { folder in
       let holding = try await freshDatabase(folder)
-      let waiting = try SQLiteDatabase(path: folder.appending(path: "test.db").path)
+      let waiting = try SQLiteDatabase(
+        path: folder.appending(path: "test.db").path, file: .madeIfMissing)
       let held = Latch()
       let holder = Task {
         try await holding.write { tx in
@@ -209,7 +211,8 @@ extension TransactionTests {
       reading.release()
       try await read.value
       await closing.value
-      let reopened = try SQLiteDatabase(path: folder.appending(path: "test.db").path)
+      let reopened = try SQLiteDatabase(
+        path: folder.appending(path: "test.db").path, file: .madeIfMissing)
       #expect(
         try await count(reopened) == 0, "the write refused while close() waited wrote nothing")
       await reopened.close()

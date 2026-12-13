@@ -8,7 +8,7 @@ extension FileTests {
   @Test func aCopyOfTheFileWithoutItsLogLacksACommittedTableUntilClose() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "whole.db").path
-      let db = try SQLiteDatabase(path: path)
+      let db = try SQLiteDatabase(path: path, file: .madeIfMissing)
       try await db.write { tx in
         try tx.execute("CREATE TABLE \"made\" (\"x\" INTEGER NOT NULL) STRICT")
         try tx.execute("INSERT INTO \"made\" (\"x\") VALUES (7)")
@@ -16,7 +16,7 @@ extension FileTests {
       @Sendable func tablesOfACopy(_ name: String) async throws -> [String] {
         let copy = folder.appending(path: name).path
         try FileManager.default.copyItem(atPath: path, toPath: copy)
-        let copied = try SQLiteDatabase(path: copy)
+        let copied = try SQLiteDatabase(path: copy, file: .madeIfMissing)
         let tables: [String] = try await copied.read { tx in
           try tx.values("SELECT \"name\" FROM \"sqlite_schema\" WHERE \"type\" = 'table'")
         }

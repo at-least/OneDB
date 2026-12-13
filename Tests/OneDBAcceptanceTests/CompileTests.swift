@@ -71,6 +71,11 @@ private final class Anchor {}
   @Suite struct CompileTests {
     static let plants: [(name: String, body: String, refusal: String)] = [
       (
+        "an open that does not say what it expects at the path",
+        "_ = try SQLiteDatabase(path: \"app.db\")",
+        "missing argument for parameter 'file' in call"
+      ),
+      (
         "an await in a write",
         "_ = try await db.write { tx in await Task.yield(); try tx.execute(\"DELETE FROM t\"); return 1 }",
         "a body is synchronous: inside it read and write with the tx it was given"

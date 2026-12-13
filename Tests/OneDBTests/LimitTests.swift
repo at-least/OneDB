@@ -38,7 +38,8 @@ import Testing
   @Test func aCountOfAWholeTableOneStepInSQLiteIsStopped() async throws {
     try await withScratch { folder in
       let connection = try Connection(
-        path: folder.appending(path: "t.db").path, writer: true, busyTimeout: .seconds(1))
+        writing: folder.appending(path: "t.db").path, file: .madeIfMissing, busyTimeout: .seconds(1)
+      )
       defer { connection.close() }
       for sql in [
         "CREATE TABLE \"pages\" (\"b\" BLOB NOT NULL) STRICT",
@@ -64,7 +65,8 @@ import Testing
   @Test func anInterruptThatComesAfterItsBodyEndedStopsNoLaterStatement() async throws {
     try await withScratch { folder in
       let connection = try Connection(
-        path: folder.appending(path: "t.db").path, writer: true, busyTimeout: .seconds(1))
+        writing: folder.appending(path: "t.db").path, file: .madeIfMissing, busyTimeout: .seconds(1)
+      )
       defer { connection.close() }
       let limit = ReadLimit(.seconds(3600))
       try connection.limited(to: limit) {}

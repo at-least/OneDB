@@ -197,14 +197,16 @@ extension FileTests {
   @Test func aFileThisProcessMayNotWriteIsRefusedWhenOpened() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "kept.db").path
-      let made = try SQLiteDatabase(path: path)
+      let made = try SQLiteDatabase(path: path, file: .madeIfMissing)
       try await made.write { tx in try tx.execute("CREATE TABLE \"a\" (\"b\" INTEGER) STRICT") }
       await made.close()
       for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
         try FileManager.default.setAttributes(
           [.posixPermissions: 0o444], ofItemAtPath: folder.appending(path: name).path)
       }
-      let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      }
       guard case .cannotOpen(path, let failure) = refused else {
         Issue.record(
           "opening a read-only file threw \(String(describing: refused)), want cannotOpen")
@@ -222,7 +224,9 @@ extension FileTests {
       let path = folder.appending(path: "notes.db").path
       #expect(
         FileManager.default.createFile(atPath: path, contents: Data(repeating: 0x21, count: 300)))
-      let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      }
       guard case .cannotOpen(path, let failure) = refused else {
         Issue.record(
           "opening a file that is no database threw \(String(describing: refused)), want .cannotOpen with its path"
@@ -246,7 +250,7 @@ extension FileTests {
       let secondPage = try #require(pageSize)
       bytes.replaceSubrange(secondPage..<secondPage + 8, with: Data(repeating: 0xEE, count: 8))
       try bytes.write(to: path)
-      let damaged = try SQLiteDatabase(path: path.path)
+      let damaged = try SQLiteDatabase(path: path.path, file: .madeIfMissing)
       let refused = await #expect(throws: SQLiteError.self) { _ = try await count(damaged) }
       guard case .failed(let failure) = refused else {
         Issue.record("reading a damaged page threw \(String(describing: refused)), want .failed")
@@ -286,20 +290,26 @@ extension FileTests {
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
       await db.close()
       #expect(
-        try await count(try SQLiteDatabase(path: folder.appending(path: "test.db").path)) == 1)
+        try await count(
+          try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .madeIfMissing))
+          == 1)
     }
   }
 
   @Test func aFailureSaysWhichStepItCameFrom() async throws {
     try await withScratch { folder in
-      let noFile = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: ":memory:") }
+      let noFile = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: ":memory:", file: .madeIfMissing)
+      }
       guard case .cannotOpen(_, let check) = noFile else {
         Issue.record("opening :memory: threw \(String(describing: noFile)), want cannotOpen")
         return
       }
       #expect(check.step == .openCheck)
       let missing = folder.appending(path: "no/such/folder/a.db").path
-      let noFolder = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: missing) }
+      let noFolder = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: missing, file: .madeIfMissing)
+      }
       guard case .cannotOpen(_, let sqlites) = noFolder else {
         Issue.record(
           "opening a file in no folder threw \(String(describing: noFolder)), want cannotOpen")
@@ -360,7 +370,7 @@ extension FileTests {
       }
       #expect(
         SQLiteError.closed.description
-          == "the database was closed before this call: call close() after the last call, or open the file again with SQLiteDatabase(path:)"
+          == "the database was closed before this call: call close() after the last call, or open the file again with SQLiteDatabase(path:file:)"
       )
     }
   }
@@ -391,7 +401,9 @@ extension FileTests {
       await closing.value
       #expect(events.list == ["written", "closed"])
       #expect(
-        try await count(try SQLiteDatabase(path: folder.appending(path: "test.db").path)) == 1)
+        try await count(
+          try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .madeIfMissing))
+          == 1)
     }
   }
 }

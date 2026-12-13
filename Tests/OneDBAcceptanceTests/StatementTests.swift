@@ -395,13 +395,15 @@ import Testing
         try? FileManager.default.removeItem(atPath: literal + suffix)
       }
     }
-    let db = try SQLiteDatabase(path: name)
+    let db = try SQLiteDatabase(path: name, file: .madeIfMissing)
     try await db.write { tx in try tx.execute("CREATE TABLE \"a\" (\"b\" INTEGER) STRICT") }
     #expect(
       FileManager.default.fileExists(atPath: literal),
       "written as the file named so, mode=ro not read")
     for path in [":memory:", ""] {
-      let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      }
       guard case .cannotOpen(path, let failure) = refused else {
         Issue.record(
           "opening the path `\(path)` threw \(String(describing: refused)), want .cannotOpen with that path"
@@ -463,7 +465,7 @@ import Testing
       let path = folder.appending(path: name).path
       #expect(FileManager.default.createFile(atPath: path, contents: Data()))
       try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: path)
-      #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path, file: .madeIfMissing) }
       #expect(openPaths().filter { $0.hasSuffix(name) } == [])
     }
   }
@@ -471,7 +473,9 @@ import Testing
   @Test func aFileThatCannotBeOpenedIsNamed() async throws {
     try await withScratch { folder in
       let path = folder.appending(path: "no-such-folder/test.db").path
-      let refused = #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path) }
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      }
       guard case .cannotOpen(path, let failure) = refused else {
         Issue.record(
           "opening a file in a folder that is not there threw \(String(describing: refused)), want .cannotOpen with its path"

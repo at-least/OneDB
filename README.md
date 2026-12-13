@@ -14,7 +14,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 
 import OneDB
 
-let db = try SQLiteDatabase(path: "/srv/db/app.db")
+let db = try SQLiteDatabase(path: "/srv/db/app.db", file: .mustExist)
 
 try await db.write { tx in
   try tx.execute("UPDATE \"stories\" SET \"name\" = \(name) WHERE \"id\" = \(id)")
@@ -35,6 +35,11 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 }
 ```
 
+- An open says what is expected at the path, so a path written wrong is never taken for an empty database: `.mustExist`
+  throws `SQLiteError.noFile` where no file is; `.mustBeNew` makes the file and throws `.fileExists` where anything is,
+  also when another process made it a moment before; `.madeIfMissing` takes either. A new file has the permissions SQLite
+  gives it, 0644 less the process's umask. An open that throws leaves no file `.mustBeNew` made; a caller whose first
+  write into a new file fails calls `close()` and removes the one file.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
   one row its INSERT made, read with a `RETURNING rowid` it adds; an INSERT that may insert none is run with `row`

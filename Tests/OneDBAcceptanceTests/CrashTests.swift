@@ -79,7 +79,7 @@ struct Child {
       #expect(said == "inside", "the child stopped before its transaction")
       // 200 rows of 64 KiB overflow SQLite's page cache, so the half transaction's pages reach the log before the kill
       #expect(wal > 4 << 20, "the WAL held \(wal) bytes")
-      let db = try SQLiteDatabase(path: path)
+      let db = try SQLiteDatabase(path: path, file: .madeIfMissing)
       let integrity: [String] = try await db.write { tx in
         try tx.rows("PRAGMA integrity_check").map { try $0["integrity_check"] }
       }

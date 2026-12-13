@@ -30,7 +30,8 @@ func freshDatabase(_ folder: URL, readers: Int, busyTimeout: Duration = .seconds
   -> SQLiteDatabase
 {
   let db = try SQLiteDatabase(
-    path: folder.appending(path: "test.db").path, readers: readers, busyTimeout: busyTimeout)
+    path: folder.appending(path: "test.db").path, file: .madeIfMissing, readers: readers,
+    busyTimeout: busyTimeout)
   try await db.write { tx in
     try tx.execute("CREATE TABLE IF NOT EXISTS \"t\" (\"x\" INTEGER NOT NULL) STRICT")
   }
