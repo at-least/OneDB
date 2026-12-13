@@ -4,12 +4,13 @@ Agents write this project entirely, and it is fully optimized for agent vibe cod
 the one file written for a human; every other file is written by an agent for agents.
 
 [SQLite](https://sqlite.org) for Swift under a small synchronous API: one file, one writer connection and four readers
-in WAL mode, owned by the package and never handed out. It carries its own SQLite and needs nothing from the system. macOS 15 or iOS 26 at least, and Linux.
+in WAL mode, owned by the package and never handed out. It carries its own SQLite and needs nothing from the system.
+It runs on macOS 15, iOS 26 and later, and on Linux.
 
 ## Use
 
 ```swift
-.package(url: "git@github.com:newlix/OneDB.git", exact: "0.6.0")   // product "OneDB"
+.package(url: "git@github.com:newlix/OneDB.git", exact: "0.7.0")   // product "OneDB"
 
 import OneDB
 
@@ -83,9 +84,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   file until it is told not to, once, when it is made:
   `INSERT INTO "notes_fts" ("notes_fts", "rank") VALUES ('secure-delete', 1)`.
 - Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a deleted row's
-  bytes overwritten with zeros (`secure_delete`, a full-text index apart; the log file beside the database keeps earlier pages until
-  `close()`), a ten-second wait for another connection's lock before `SQLiteError.busy`. A body cannot change
-  them; it sets only `PRAGMA user_version`.
+  bytes overwritten with zeros (`secure_delete`, a full-text index apart; the log file beside the database keeps
+  earlier pages until `close()`), a ten-second wait for another connection's lock before `SQLiteError.busy`. A body
+  cannot change them; it sets only `PRAGMA user_version`.
 - Not here, on purpose: a migrator, a query builder, record mapping, savepoints, custom SQL functions, `ATTACH`,
   temporary tables, in-memory databases, and observation: a caller that shows data another call may change reads it
   again when it wants it fresh. `PRAGMA data_version` is no shortcut for that here: SQLite counts it for each
