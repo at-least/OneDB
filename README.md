@@ -63,7 +63,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   its INSERTs, UPDATEs and DELETEs touched in between, a row set to the value it had included; a change of the schema
   or of `user_version` counts none.
 - `close()` returns once the file is no longer open here: the calls already made run first, a call after it throws
-  `SQLiteError.closed`. A database never closed closes some time after its last reference goes.
+  `SQLiteError.closed`. A database never closed closes some time after its last reference goes. It is awaited, so a
+  `deinit` cannot call it, and there is none that blocks: inside a body it would wait for its own thread for ever. A
+  test opens, runs, closes and deletes the file in one async function that takes the test as a closure.
 - Until `close()` a committed write may be in the log file (`-wal`) alone, so the database is the file and its log
   together: a copy of the file without its log lacks those writes, a new table included. After `close()` the
   file alone is the whole database and the log is gone. A program that ends without `close()` (a migration that
@@ -85,8 +87,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - Every connection has a thread of its own, so a slow statement never holds one of Swift's cooperative threads. The
   body runs on that thread, outside the caller's task: there a `@TaskLocal` has its default value and
   `Task.isCancelled` is false, with no error. Read either before the call, into a constant the body captures.
-- A list interpolated for `IN (\(ids))` is one parameter whatever its length, with no `json_each` and no JSON of your
-  own. Its values are compared as they are: give a TEXT column a `[String]` and an INTEGER column an `[Int64]` or
+- A list interpolated for `IN (\(ids))` is one parameter whatever its length, the `json_each` and the JSON written
+  for you. Its values are compared as they are: give a TEXT column a `[String]` and an INTEGER column an `[Int64]` or
   `[Int]`.
 - A file SQLite cannot use is told by name on the failure that `cannotOpen` and `failed` carry: `isNotADatabase` (a file
   of another kind, found when it is opened) and `isCorrupt` (damaged, found by the first statement that meets it).
