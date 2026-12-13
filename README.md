@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "git@github.com:newlix/OneDB.git", exact: "0.9.0")   // product "OneDB"
+.package(url: "git@github.com:newlix/OneDB.git", exact: "0.10.0")   // product "OneDB"
 
 import OneDB
 
@@ -50,8 +50,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   way has the rows before it, so a screen that shows what was just written awaits the write first, or takes the rows
   the write's own body read and returned. Four reads run side by side, and a fifth waits for one of them. Inside it:
   `rows` and `row` (at most one row, a second refused), `values` and `value` for a statement of one column (`value` is
-  nil for no row and for NULL, which `row` tells apart), and `prepare`, which checks a statement against the schema
-  and runs nothing: what a test that prepares every statement of a program calls.
+  nil for no row and for NULL, which `row` tells apart), and `prepare`, which checks a statement against the schema,
+  runs nothing and returns the names of the result's columns: what a test that prepares every statement of a program
+  calls, and how it holds that `execute` is given one that returns none and `value` and `values` one of a single column.
 - The schema's version is kept in `PRAGMA user_version`, read and written inside the write that makes the change:
   there is no migrator.
 - `db.vacuum()` rebuilds the file to the size its rows need, after a large deletion: SQLite runs VACUUM in no
@@ -103,7 +104,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - `EXPLAIN QUERY PLAN \(sql: statement)` through `rows` gives a statement's plan, of one that writes too and in a read
   too: it runs nothing. A list's parameter is a table there (`SCAN json_each`), whatever index serves the rest.
 - A column is read into the type the place asks for, so the place states one: `let n: Int64 = try row["n"]`, or
-  `try row["n"] as Int64`.
+  `try row["n"] as Int64`. One converted as it is read states it on the closure, with no cast:
+  `try tx.values("SELECT …").map { (lang: String) in try Lang(lang) }`, and the same after `value`. So stated, `values`
+  refuses a NULL; with no type there, a converter that takes an Optional is given nil for it.
 - A statement stays prepared after its call and is found again by its text, up to 128 on each connection, the one
   used longest ago dropped first: a loop of one INSERT parses it once.
 - A `Date` is stored as the text `YYYY-MM-DD HH:MM:SS.SSS` in UTC, to the millisecond: it sorts as text and reads

@@ -277,8 +277,10 @@ public class SQLiteReadTx {
   }
 
   /// Runs nothing, and makes every refusal a call makes before running but those its values alone show (a NaN, a
-  /// Date outside its years) and those of the call (`execute` for rows, a write in a read).
-  public func prepare(_ sql: SQL) throws(SQLiteError) {
+  /// Date outside its years) and those of the call (`execute` for rows, a write in a read). The names of the result's
+  /// columns, which it returns, tell the call: none for `execute`, one for `value` and `values`.
+  @discardableResult
+  public func prepare(_ sql: SQL) throws(SQLiteError) -> [String] {
     try connection(for: sql.text).check(sql.text, pieces: sql.pieces)
   }
 
@@ -317,7 +319,7 @@ public class SQLiteReadTx {
     message:
       "SQL is a string literal at the call, each value written in it as \\(value): a statement kept in a constant is declared `let q: SQL = \"…\"`, and a part shared by several is joined with \\(sql:)"
   )
-  public func prepare(_ sql: String) throws(SQLiteError) { fatalError("unavailable") }
+  public func prepare(_ sql: String) throws(SQLiteError) -> [String] { fatalError("unavailable") }
 }
 
 public final class SQLiteWriteTx: SQLiteReadTx {

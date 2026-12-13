@@ -616,10 +616,13 @@ final class ReadLimit: Sendable {
     return unsafe (code, statement.map { unsafe Statement($0) }, unsafe tail, authorizer.report)
   }
 
-  func check(_ sql: String, pieces: [String]) throws(SQLiteError) {
+  /// The names of the result's columns.
+  func check(_ sql: String, pieces: [String]) throws(SQLiteError) -> [String] {
     // never a kept statement: SQLite parses one of those again only when it is stepped, so a column renamed since
     // would pass
-    try unsafe makeStatement(sql, pieces: pieces).statement.finalize()
+    let statement = try makeStatement(sql, pieces: pieces).statement
+    defer { unsafe statement.finalize() }
+    return statement.columnNames
   }
 
   private func checkParameters(of statement: Statement, sql: String, valueCount: Int)

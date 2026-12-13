@@ -174,8 +174,43 @@ extension StatementTests {
         #expect(throws: SQLiteError.transactionControl(sql: "COMMIT")) { try tx.prepare("COMMIT") }
       }
       #expect(try await count(db) == 0)
-      try await db.read { tx in try tx.prepare("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
+      _ = try await db.read { tx in try tx.prepare("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
       #expect(try await count(db) == 0)
+    }
+  }
+
+  @Test func prepareGivesTheColumnsAStatementReturns() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        let reading = try tx.prepare("SELECT \"x\", 1 AS \"one\" FROM \"t\"")
+        #expect(reading == ["x", "one"])
+        let returning = try tx.prepare("INSERT INTO \"t\" (\"x\") VALUES (\(1)) RETURNING \"x\"")
+        #expect(returning == ["x"])
+        let writing = try tx.prepare("INSERT INTO \"t\" (\"x\") VALUES (\(1))")
+        #expect(writing == [])
+      }
+      #expect(try await count(db) == 0)
+    }
+  }
+
+  @Test func theTypeOfAColumnMayStandOnTheClosureThatConvertsIt() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      @Sendable func length(_ text: String?) -> Int { text?.count ?? -1 }
+      try await db.read { tx in
+        let lengths = try tx.values("SELECT 'ab' UNION ALL SELECT 'abc'").map { (text: String) in
+          length(text)
+        }
+        #expect(lengths == [2, 3])
+        #expect(try tx.value("SELECT 'ab'").map { (text: String) in length(text) } == 2)
+        // the closure states no type, and what it calls takes an Optional: NULL is read as nil
+        let unstated = try tx.values("SELECT NULL").map { length($0) }
+        #expect(unstated == [-1])
+        #expect(throws: SQLiteError.self) {
+          try tx.values("SELECT NULL").map { (text: String) in length(text) }
+        }
+      }
     }
   }
 
