@@ -4,7 +4,7 @@ Agents write this project entirely, and it is fully optimized for agent vibe cod
 the one file written for a human; every other file is written by an agent for agents.
 
 [SQLite](https://sqlite.org) for Swift under a small synchronous API: one file, one writer connection and four readers
-in WAL mode, owned by the package and never handed out. It carries its own SQLite and needs nothing from the system.
+in WAL mode, owned by the package and never handed out. It carries its own SQLite and needs nothing from the system. macOS 15 or iOS 26 at least, and Linux.
 
 ## Use
 
@@ -78,8 +78,12 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   used longest ago dropped first: a loop of one INSERT parses it once.
 - A `Date` is stored as the text `YYYY-MM-DD HH:MM:SS.SSS` in UTC, to the millisecond: it sorts as text and reads
   plainly in the `sqlite3` program.
+- Full-text search is SQLite's FTS5: `CREATE VIRTUAL TABLE … USING fts5(…)`, kept by triggers, read with
+  `WHERE "notes_fts" MATCH \(term)`, the term being FTS5's query syntax. Its index keeps a deleted row's words in the
+  file until it is told not to, once, when it is made:
+  `INSERT INTO "notes_fts" ("notes_fts", "rank") VALUES ('secure-delete', 1)`.
 - Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a deleted row's
-  bytes overwritten with zeros (`secure_delete`; the log file beside the database keeps earlier pages until
+  bytes overwritten with zeros (`secure_delete`, a full-text index apart; the log file beside the database keeps earlier pages until
   `close()`), a ten-second wait for another connection's lock before `SQLiteError.busy`. A body cannot change
   them; it sets only `PRAGMA user_version`.
 - Not here, on purpose: a migrator, a query builder, record mapping, savepoints, custom SQL functions, `ATTACH`,

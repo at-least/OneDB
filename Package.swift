@@ -5,7 +5,7 @@ let strict: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
 let package = Package(
   name: "OneDB",
-  platforms: [.macOS("26.0"), .iOS("26.0")],
+  platforms: [.macOS("15.0"), .iOS("26.0")],
   products: [.library(name: "OneDB", targets: ["OneDB"])],
   targets: [
     .target(
@@ -21,6 +21,8 @@ let package = Package(
         .define("SQLITE_OMIT_DEPRECATED"),
         .define("SQLITE_OMIT_LOAD_EXTENSION"),
         .define("SQLITE_OMIT_SHARED_CACHE"),
+        // full-text search (CREATE VIRTUAL TABLE … USING fts5), which the amalgamation leaves out unless asked
+        .define("SQLITE_ENABLE_FTS5"),
         // no allocation statistics: SQLite's own recommendation, a lock fewer per malloc
         .define("SQLITE_DEFAULT_MEMSTATUS", to: "0"),
         // without it a deleted row's bytes stay in the file's pages, where a program reading the file finds them
