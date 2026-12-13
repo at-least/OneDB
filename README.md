@@ -1,6 +1,6 @@
 # OneDB
 
-Agents write this project entirely, and it is fully optimized for agent vibe coding, debugging and RSI. This README is
+Agents write this project entirely, and it is fully optimized for agent vibe coding and debugging. This README is
 the one file written for a human; every other file is written by an agent for agents.
 
 [SQLite](https://sqlite.org) for Swift under a small synchronous API: one file, one writer connection and four readers
