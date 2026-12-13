@@ -118,6 +118,19 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 
 The file is an ordinary SQLite file: the `sqlite3` program and other libraries read it while it is open here.
 
+## Ask a statement's plan
+
+Which index a statement uses depends on the SQLite that runs it, its release and the options it was built with: the
+system's `sqlite3` may show another plan than the program gets, and a plan seen under another library is to be looked at
+again here. The package carries SQLite's own command-line program, built from the same files with the same options:
+
+```
+swift run -c release --package-path .build/checkouts/OneDB sqlite3 -readonly app.db "EXPLAIN QUERY PLAN SELECT …"
+```
+
+The path is the one SwiftPM checks the package out to, so the program is of the release the caller is pinned to. It is
+built when first asked for, and is no part of a program that uses the package. A test holds a plan through `rows`.
+
 ## What it refuses, and when
 
 The package is made so that a mistake is refused as early as it can be, by words that name the fix.
@@ -167,12 +180,12 @@ After the statement ran, a call is refused when
 
 ## Update SQLite
 
-The package carries SQLite whole: the amalgamation's `sqlite3.c` and `sqlite3.h`, untouched, built by SwiftPM with the
-options `Package.swift` states, so nothing is needed from the system. NOTICE names the release, where the two files
+The package carries SQLite whole: the amalgamation's `sqlite3.c`, `sqlite3.h` and `shell.c`, untouched, built by SwiftPM
+with the options `Package.swift` states, so nothing is needed from the system. NOTICE names the release, where the files
 came from and their hashes.
 
 `scripts/update-sqlite.sh` takes the release sqlite.org's download page offers, checks the zip's SHA3-256 against the
-one the page prints, and rewrites the two source files, NOTICE and the version the tests pin. Then run
+one the page prints, and rewrites the source files, NOTICE and the version the tests pin. Then run
 `scripts/gate.sh`: the tests say what the new release changed (its version, its compile options).
 
 `scripts/upstream-check.sh` says whether a newer SQLite is out and which vulnerabilities OSV knows for the release

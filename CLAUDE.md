@@ -1,8 +1,8 @@
 # OneDB
 
 - The gate is `scripts/gate.sh`: run it once for each stack of finished commits, before main moves to it. Built and gated on lab (x86_64).
-- Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h, NOTICE's first section and
-  Tests/OneDBTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never edit them by hand.
+- Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h, Sources/sqlite3/shell.c, NOTICE's first section
+  and Tests/OneDBTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never edit them by hand.
 - A new way for a caller to get the API wrong gets its refusal before it ships: a planted file in CompileTests when
   the compiler can refuse it (compiled with `-emit-sil`: a typecheck alone passes a transaction escaping into a Task),
   an error case whose words name the fix otherwise. Read swiftc's own words for the mistake first: where it says only

@@ -34,6 +34,7 @@ released=$(curl -sS -m 60 https://sqlite.org/changes.html |
 c=$root/Sources/CSQLite
 cp "$from/sqlite3.c" "$c/sqlite3.c"
 cp "$from/sqlite3.h" "$c/include/sqlite3.h"
+cp "$from/shell.c" "$root/Sources/sqlite3/shell.c"
 
 cat >"$root/Tests/OneDBTests/Pinned.swift" <<EOF
 // Written by scripts/update-sqlite.sh: the SQLite release vendored, as its sqlite3.h names it.
@@ -46,12 +47,14 @@ notice=$root/NOTICE
 {
   echo "OneDB carries SQLite $version (https://sqlite.org), released $released, source id"
   echo "$source_id."
-  echo "Sources/CSQLite/sqlite3.c and Sources/CSQLite/include/sqlite3.h are the amalgamation's, untouched:"
+  echo "Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h and Sources/sqlite3/shell.c are the"
+  echo "amalgamation's, untouched:"
   echo "  $url ($size bytes)"
   echo "  SHA3-256 $sha3 (as sqlite.org's download page prints it)"
   echo "  SHA-256  $sha256"
   echo "  sqlite3.c SHA-256 $(openssl dgst -sha256 -r "$c/sqlite3.c" | cut -d ' ' -f 1)"
   echo "  sqlite3.h SHA-256 $(openssl dgst -sha256 -r "$c/include/sqlite3.h" | cut -d ' ' -f 1)"
+  echo "  shell.c SHA-256 $(openssl dgst -sha256 -r "$root/Sources/sqlite3/shell.c" | cut -d ' ' -f 1)"
   echo "  taken $(date -u +%Y-%m-%d) by scripts/update-sqlite.sh"
   echo
   sed -n '/^SQLite is in the public domain/,$p' "$notice" 2>/dev/null || true

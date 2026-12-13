@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 status=0
-for file in Sources/CSQLite/sqlite3.c Sources/CSQLite/include/sqlite3.h; do
+for file in Sources/CSQLite/sqlite3.c Sources/CSQLite/include/sqlite3.h Sources/sqlite3/shell.c; do
   name=$(basename "$file")
   noted=$(sed -n "s/^  $name SHA-256 \([0-9a-f]*\)$/\1/p" NOTICE)
   got=$(openssl dgst -sha256 -r "$file" | cut -d ' ' -f 1)
