@@ -145,31 +145,26 @@ final class Connection: @unchecked Sendable {
   private var limit: ReadLimit?
   private var stopped: SQLiteError?
 
-  private static func refusedToOpen(_ path: String, saying words: String) -> SQLiteError {
+  private static func refusedToOpen(
+    _ path: String, code: Int32 = SQLITE_MISUSE, saying words: String
+  ) -> SQLiteError {
     .cannotOpen(
       path: path,
-      SQLiteFailure(
-        code: SQLITE_MISUSE, extendedCode: SQLITE_MISUSE, message: words, sql: "", step: .openCheck)
-    )
+      SQLiteFailure(code: code, extendedCode: code, message: words, sql: "", step: .openCheck))
   }
 
   convenience init(writing path: String, file: SQLiteFile, busyTimeout: Duration)
     throws(SQLiteError)
   {
     try Self.refuseNoPath(path)
+    // never removed where the open then fails: another process may have opened it and written by then
     if file == .mustBeNew { try Self.makeFile(at: path) }
-    do throws(SQLiteError) {
-      try self.init(
-        path: path, writer: true, makesFile: file == .madeIfMissing, busyTimeout: busyTimeout)
-    } catch {
-      if file == .mustBeNew { unlink(path) }
-      throw error
-    }
+    try self.init(path: path, writer: true, file: file, busyTimeout: busyTimeout)
   }
 
   convenience init(reading path: String, busyTimeout: Duration) throws(SQLiteError) {
     try Self.refuseNoPath(path)
-    try self.init(path: path, writer: false, makesFile: false, busyTimeout: busyTimeout)
+    try self.init(path: path, writer: false, file: .mustExist, busyTimeout: busyTimeout)
   }
 
   private static func refuseNoPath(_ path: String) throws(SQLiteError) {
@@ -201,17 +196,31 @@ final class Connection: @unchecked Sendable {
     _ = Foundation.close(made)
   }
 
-  private init(path: String, writer: Bool, makesFile: Bool, busyTimeout: Duration)
+  /// SQLite takes an empty file for a database with nothing in it, and writes over a file too short to be one.
+  private func refuseNoDatabase(_ path: String, file: SQLiteFile) throws(SQLiteError) {
+    // before the pages are counted: another process making the database now has written none or its first whole
+    var found = stat()
+    let isEmpty = stat(path, &found) != 0 || found.st_size == 0
+    guard try pragma("PRAGMA page_count", during: .open) == "0" else { return }
+    if isEmpty && file != .mustExist { return }
+    throw Self.refusedToOpen(
+      path, code: SQLITE_NOTADB,
+      saying: isEmpty
+        ? "the file is empty, so no database, and .mustExist makes none: give the path the database is at, or open it as .madeIfMissing to make one there"
+        : "file is not a database: give the path the database is at, or a path where nothing is")
+  }
+
+  private init(path: String, writer: Bool, file: SQLiteFile, busyTimeout: Duration)
     throws(SQLiteError)
   {
     var opened: OpaquePointer?
     let flags =
-      SQLITE_OPEN_READWRITE | (makesFile ? SQLITE_OPEN_CREATE : 0) | SQLITE_OPEN_NOMUTEX
-      | SQLITE_OPEN_EXRESCODE
+      SQLITE_OPEN_READWRITE | (file == .madeIfMissing ? SQLITE_OPEN_CREATE : 0)
+      | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_EXRESCODE
     let code = sqlite3_open_v2(path, &opened, flags, nil)
     guard code == SQLITE_OK, let opened else {
       let message = opened.map { String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
-      let isMissing = !makesFile && opened.map { sqlite3_system_errno($0) } == ENOENT
+      let isMissing = file != .madeIfMissing && opened.map { sqlite3_system_errno($0) } == ENOENT
       sqlite3_close_v2(opened)
       if isMissing { throw .noFile(path: path) }
       throw .cannotOpen(
@@ -227,6 +236,7 @@ final class Connection: @unchecked Sendable {
       handle, Int32(clamping: timeout.seconds * 1000 + timeout.attoseconds / 1_000_000_000_000_000))
     do throws(SQLiteError) {
       if writer {
+        try refuseNoDatabase(path, file: file)
         let mode = try pragma("PRAGMA journal_mode = WAL", during: .open)
         // SQLite opens a file it may not write for reading alone, and says so only at the first write
         guard sqlite3_db_readonly(handle, "main") == 0 else {

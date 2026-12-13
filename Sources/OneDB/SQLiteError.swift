@@ -11,7 +11,8 @@ public enum SQLiteStep: Hashable, Sendable {
   /// The copy of the rebuilt file from the log after `vacuum()`'s VACUUM, which was committed.
   case vacuumCheckpoint
   case open
-  /// The package's own refusal to open: its words in `SQLiteFailure.message`, the code SQLITE_MISUSE (21).
+  /// The package's own refusal to open: its words in `SQLiteFailure.message`, the code SQLITE_NOTADB (26) where the
+  /// file holds no database and SQLITE_MISUSE (21) otherwise.
   case openCheck
 
   fileprivate func place(_ sql: String) -> String {
@@ -37,7 +38,8 @@ public struct SQLiteFailure: Hashable, Sendable {
   public let sql: String
   public let step: SQLiteStep
 
-  /// The file is of another kind (SQLITE_NOTADB): found when it is opened, so inside `SQLiteError.cannotOpen`.
+  /// The file is of another kind, or empty (SQLITE_NOTADB): found by the open, inside `SQLiteError.cannotOpen`, or
+  /// inside `failed` where the file was overwritten since.
   public var isNotADatabase: Bool { code == SQLITE_NOTADB }
   /// The file is a database whose pages contradict each other (SQLITE_CORRUPT): found by the open or by any later
   /// statement that reads them, so inside `cannotOpen` or `failed`.

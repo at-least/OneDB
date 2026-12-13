@@ -37,7 +37,9 @@ let package = Package(
     .target(name: "CSQLite", cSettings: sqlite),
     // SQLite's own command-line program over the same SQLite: another build of it may choose another plan
     .executableTarget(
-      name: "sqlite3", dependencies: ["CSQLite"], cSettings: sqlite,
+      name: "sqlite3", dependencies: ["CSQLite"],
+      // iOS has no system(), and the package's own scheme builds every target there
+      cSettings: sqlite + [.define("SQLITE_NOHAVE_SYSTEM", .when(platforms: [.iOS]))],
       // C's math library: a Swift program is linked with it, a C one only where asked
       linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux]))]),
     .target(name: "OneDB", dependencies: ["CSQLite"], swiftSettings: strict),

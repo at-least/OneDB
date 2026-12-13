@@ -2,7 +2,7 @@ import Foundation
 
 /// What the caller expects at the path it opens. Never left unsaid: a path written wrong would be an empty database.
 public enum SQLiteFile: Hashable, Sendable {
-  /// No file there: `SQLiteError.noFile`, and none is made.
+  /// No file there: `SQLiteError.noFile`, and none is made. An empty one is refused as no database.
   case mustExist
   /// Anything there: `SQLiteError.fileExists`, and it is not touched. Of two processes making one, the second is refused.
   case mustBeNew
@@ -13,7 +13,8 @@ public final class SQLiteDatabase: Sendable {
   private let writer: Lane
   private let readers: Lane
 
-  /// Blocks the caller while it opens the file. One that throws leaves no file `.mustBeNew` made.
+  /// Blocks the caller while it opens the file. One that throws after `.mustBeNew` made the file
+  /// leaves it there, empty.
   public convenience init(path: String, file: SQLiteFile) throws(SQLiteError) {
     try self.init(path: path, file: file, readers: 4, busyTimeout: .seconds(10))
   }
@@ -31,7 +32,6 @@ public final class SQLiteDatabase: Sendable {
     } catch {
       for connection in readerConnections { connection.close() }
       writerConnection.close()
-      if file == .mustBeNew { unlink(path) }
       throw error
     }
     writer = Lane([writerConnection], name: "sqlite writer")

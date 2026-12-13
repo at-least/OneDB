@@ -93,4 +93,39 @@ import Testing
       await old.close()
     }
   }
+
+  @Test(arguments: [
+    (SQLiteFile.mustExist, "", "the file is empty, so no database, and .mustExist makes none"),
+    (.mustExist, "!", "file is not a database"),
+    (.madeIfMissing, "!", "file is not a database"),
+    (.madeIfMissing, "a note of one line\n", "file is not a database"),
+  ])
+  func aFileThatHoldsNoDatabaseIsRefusedAndKeptAsItIs(
+    _ file: SQLiteFile, _ holding: String, _ words: String
+  ) async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "other.txt").path
+      try Data(holding.utf8).write(to: URL(filePath: path))
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: file)
+      }
+      guard case .cannotOpen(path, let failure) = refused else {
+        Issue.record("opening it threw \(String(describing: refused)), want .cannotOpen")
+        return
+      }
+      #expect(failure.isNotADatabase, "the code is \(failure.code)")
+      #expect(failure.message.hasPrefix(words), "it says: \(failure.message)")
+      #expect(try Data(contentsOf: URL(filePath: path)) == Data(holding.utf8))
+    }
+  }
+
+  @Test func anEmptyFileIsMadeADatabaseWhereOneMayBeMade() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "test.db").path
+      try Data().write(to: URL(filePath: path))
+      let db = try await freshDatabase(folder)
+      #expect(try await count(db) == 0)
+      await db.close()
+    }
+  }
 }

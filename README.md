@@ -35,11 +35,12 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 }
 ```
 
-- An open says what is expected at the path, so a path written wrong is never taken for an empty database: `.mustExist`
-  throws `SQLiteError.noFile` where no file is; `.mustBeNew` makes the file and throws `.fileExists` where anything is,
-  also when another process made it a moment before; `.madeIfMissing` takes either. A new file has the permissions SQLite
-  gives it, 0644 less the process's umask. An open that throws leaves no file `.mustBeNew` made; a caller whose first
-  write into a new file fails calls `close()` and removes the one file.
+- An open says what is expected at the path, so a path written wrong is never taken for an empty database:
+  `.mustExist` throws `SQLiteError.noFile` where no file is and refuses an empty one; `.mustBeNew` makes the file and
+  throws `.fileExists` where anything is, also when another process made it a moment before; `.madeIfMissing` takes
+  either. A new file has the permissions SQLite gives it, 0644 less the process's umask. The package deletes no file:
+  one `.mustBeNew` made is left where the open then fails, empty, and where the caller's first write into it fails,
+  which calls `close()` and removes the one file.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
   one row its INSERT made, read with a `RETURNING rowid` it adds; an INSERT that may insert none is run with `row`
@@ -92,8 +93,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - A list interpolated for `IN (\(ids))` is one parameter whatever its length, the `json_each` and the JSON written
   for you. Its values are compared as they are: give a TEXT column a `[String]` and an INTEGER column an `[Int64]` or
   `[Int]`.
-- A file SQLite cannot use is told by name on the failure that `cannotOpen` and `failed` carry: `isNotADatabase` (a file
-  of another kind, found when it is opened) and `isCorrupt` (damaged, found by the first statement that meets it).
+- A file SQLite cannot use is told by name on the failure that `cannotOpen` and `failed` carry: `isNotADatabase` (a
+  file of another kind or an empty one, found by the open unless it was overwritten since) and `isCorrupt` (damaged,
+  found by the first statement that meets it).
 - Where SQLite takes no parameter: `\(identifier: name)` writes a table's or column's name, quoted;
   `\(literal: 3)` writes an integer (`PRAGMA user_version = \(literal: 3)`); `\(sql: part)` joins a part kept as a
   `SQL` value, its values with it. Written `\(part)`, a `String` is a value there as everywhere: `SELECT \(part)`
@@ -133,7 +135,9 @@ swift run -c release --package-path .build/checkouts/OneDB sqlite3 -readonly app
 ```
 
 The path is the one SwiftPM checks the package out to, so the program is of the release the caller is pinned to. It is
-built when first asked for, and is no part of a program that uses the package. A test holds a plan through `rows`.
+built when first asked for, and is no part of a program that uses the package. Run it as the user the program runs as:
+beside a file nobody has open it leaves a `-shm` and an empty `-wal`, which the next open must be allowed to write. A
+test holds a plan through `rows`.
 
 ## What it refuses, and when
 
