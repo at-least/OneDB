@@ -487,7 +487,10 @@ final class Connection: @unchecked Sendable {
   ) throws(SQLiteError) -> [SQLiteRow] {
     let statement = try statement(for: sql, pieces: pieces).statement
     defer { rest(statement) }
-    if readOnly && sqlite3_stmt_readonly(statement) == 0 { throw .writeInRead(sql: sql) }
+    // SQLite calls the EXPLAIN of a write a write, though it runs nothing of it
+    if readOnly && sqlite3_stmt_readonly(statement) == 0 && sqlite3_stmt_isexplain(statement) == 0 {
+      throw .writeInRead(sql: sql)
+    }
     guard sqlite3_column_count(statement) > 0 else {
       throw .wrongCall(sql: sql, returnsRows: false)
     }

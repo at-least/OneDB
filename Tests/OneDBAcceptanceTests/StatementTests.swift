@@ -333,8 +333,7 @@ import Testing
     }
   }
 
-  /// A caller's check of every statement against the schema rests on this. In a write: SQLite counts the EXPLAIN of a
-  /// statement that writes as a write.
+  /// A caller's check of every statement against the schema rests on this.
   @Test func explainPreparesAStatementAgainstTheSchemaAndRunsNothing() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)

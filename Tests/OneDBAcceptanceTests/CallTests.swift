@@ -375,4 +375,39 @@ extension TransactionTests {
       #expect(try await db.vacuum())
     }
   }
+
+  @Test(arguments: [
+    "DELETE FROM \"t\" WHERE \"x\" = 1", "INSERT INTO \"t\" (\"x\") VALUES (2)",
+    "UPDATE \"t\" SET \"x\" = 3", "CREATE TABLE \"u\" (\"x\" INTEGER) STRICT",
+  ])
+  func aReadExplainsAStatementThatWritesAndRunsNothingOfIt(_ writing: String) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+      let steps = try await db.read { tx in
+        _ = try tx.rows("EXPLAIN QUERY PLAN \(sql: SQL(trusted: writing))")
+        return try tx.rows("EXPLAIN \(sql: SQL(trusted: writing))").count
+      }
+      #expect(steps > 0, "EXPLAIN of \(writing) gave no step")
+      let after: [Int64] = try await db.read { tx in try tx.values("SELECT \"x\" FROM \"t\"") }
+      #expect(after == [1])
+      let tables: Int64? = try await db.read { tx in
+        try tx.value("SELECT count(*) FROM sqlite_schema")
+      }
+      #expect(tables == 1)
+    }
+  }
+
+  @Test func rowsOfAReturningThatMatchesNoRowAreNone() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let deleted: [Int64] = try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        #expect(try tx.rows("DELETE FROM \"t\" WHERE \"x\" = 9 RETURNING \"x\"").count == 0)
+        return try tx.values("DELETE FROM \"t\" WHERE \"x\" = 9 RETURNING \"x\"")
+      }
+      #expect(deleted == [])
+      #expect(try await count(db) == 1)
+    }
+  }
 }

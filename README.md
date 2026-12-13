@@ -86,6 +86,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - Where SQLite takes no parameter: `\(identifier: name)` writes a table's or column's name, quoted;
   `\(literal: 3)` writes an integer (`PRAGMA user_version = \(literal: 3)`); `\(sql: part)` joins a part kept as a
   `SQL` value, its values with it.
+- `EXPLAIN QUERY PLAN \(sql: statement)` through `rows` gives a statement's plan, of one that writes too and in a read
+  too: it runs nothing. A list's parameter is a table there (`SCAN json_each`), whatever index serves the rest.
 - A column is read into the type the place asks for, so the place states one: `let n: Int64 = try row["n"]`, or
   `try row["n"] as Int64`.
 - A statement stays prepared after its call and is found again by its text, up to 128 on each connection, the one
@@ -135,7 +137,8 @@ At run time, before SQLite runs anything, a call is refused when
 - it would begin or end a transaction, or change its connection (a `PRAGMA` that sets, `ATTACH`, a temporary table,
   view or trigger);
 - a read's statement would write;
-- `execute` is given a statement that returns rows, or `rows` one that returns none;
+- `execute` is given a statement that returns rows, or `rows` one that can return none (no SELECT and no RETURNING: a
+  `DELETE … RETURNING` that deletes nothing gives an empty list);
 - a value was interpolated where SQLite takes no parameter (inside quotes, where a pattern is written `LIKE '%' ||
   \(term) || '%'` instead, or in a name's place), or as the whole first term of an `ORDER BY`, `GROUP BY` or
   `PARTITION BY`, where it would be a constant that orders nothing;
