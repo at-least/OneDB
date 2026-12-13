@@ -50,6 +50,10 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   needs the log, and then a later write brings it. An error in that copy has the step `vacuumCheckpoint`: the rebuild
   was committed. The log file beside it (`-wal`) keeps the size of the largest write, the vacuum's
   included, until `await db.close()`.
+- What a write cost, for a test that bounds it, is the difference of two counts taken before and after it:
+  `db.pagesWritten()`, the pages written to the log since the file was opened, each `page_size` + 24 bytes there; and,
+  inside a `write`, `SELECT total_changes()`, the rows changed, those of triggers and of a full-text index's own tables
+  included (in a `read` it is 0: a reader changes none).
 - `close()` returns once the file is no longer open here: the calls already made run first, a call after it throws
   `SQLiteError.closed`. A database never closed closes some time after its last reference goes.
 - Until `close()` a committed write may be in the log file (`-wal`) alone, so the database is the file and its log

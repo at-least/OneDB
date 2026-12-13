@@ -48,6 +48,21 @@ import Testing
     }
   }
 
+  @Test func totalChangesCountsTheRowsOfTheIndexsOwnTables() async throws {
+    try await withScratch { folder in
+      let db = try await searched(folder)
+      func rowsChanged() async throws -> Int64 {
+        try await db.write { tx in try tx.value("SELECT total_changes()") ?? -1 }
+      }
+      let before = try await rowsChanged()
+      try await db.write { tx in
+        _ = try tx.insert("INSERT INTO \"notes\" (\"title\") VALUES ('Blue whale')")
+      }
+      let changed = try await rowsChanged() - before
+      #expect(changed > 2, "one note and its index entry changed \(changed) rows, want more")
+    }
+  }
+
   @Test(arguments: [false, true])
   func aDeletedRowsWordsLeaveTheFileOnceTheIndexIsToldToDeleteSecurely(_ secure: Bool)
     async throws

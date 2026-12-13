@@ -84,6 +84,12 @@ public final class SQLiteDatabase: Sendable {
     try await writer.perform { connection in try connection.vacuum() }
   }
 
+  /// The pages this database's writes put into the log since it was opened, those of the writes called before this
+  /// included: what one write cost is the difference of two.
+  public func pagesWritten() async throws -> Int64 {
+    try await writer.perform { connection in connection.pagesWritten }
+  }
+
   private static func write<T>(
     on connection: Connection, checkingForeignKeys: Bool, _ body: (SQLiteWriteTx) throws -> T
   ) throws -> T {

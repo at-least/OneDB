@@ -363,6 +363,14 @@ final class Connection: @unchecked Sendable {
     }
   }
 
+  var pagesWritten: Int64 {
+    var pages: Int64 = 0
+    var highest: Int64 = 0
+    let code = sqlite3_db_status64(handle, SQLITE_DBSTATUS_CACHE_WRITE, &pages, &highest, 0)
+    precondition(code == SQLITE_OK, "SQLite has no count of the pages written (\(code))")
+    return pages
+  }
+
   func vacuum() throws(SQLiteError) -> Bool {
     do throws(SQLiteError) {
       try runOwn("VACUUM")
