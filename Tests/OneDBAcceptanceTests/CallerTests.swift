@@ -1,0 +1,97 @@
+import OneDB
+import TestSupport
+import Testing
+
+private enum Caller {
+  @TaskLocal static var name = "nobody"
+}
+
+/// What a body sees of the task that called it, and what that task's cancellation does not reach.
+@Suite(.timeLimit(.minutes(1))) struct CallerTests {
+  @Test func aTaskLocalHasItsDefaultInABodyAndItsValueWhereItWasReadBeforeTheCall() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await Caller.$name.withValue("muse") {
+        let captured = Caller.name
+        let written = try await db.write { _ in [Caller.name, captured] }
+        let read = try await db.read { _ in [Caller.name, captured] }
+        #expect(written == ["nobody", "muse"], "in a write's body: \(written)")
+        #expect(read == ["nobody", "muse"], "in a read's body: \(read)")
+      }
+    }
+  }
+
+  @Test func aBodyDoesNotSeeThatItsCallerWasCancelled() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let latch = Latch()
+      let task = Task {
+        try await db.write { _ in
+          try latch.hold()
+          return Task.isCancelled
+        }
+      }
+      try await latch.waitEntered()
+      task.cancel()
+      latch.release()
+      #expect(try await task.value == false)
+    }
+  }
+
+  @available(macOS 27.0, iOS 27.0, *)
+  @Test func aWriteOfACancelledCallerRunsInsideACancellationShield() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await cancelled {
+        try await withTaskCancellationShield {
+          _ = try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+        }
+      }
+      #expect(try await count(db) == 1)
+    }
+  }
+
+  @Test func aWriteOfACancelledCallerRunsInATaskOfItsOwn() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await cancelled {
+        try await Task {
+          _ = try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
+        }.value
+      }
+      #expect(try await count(db) == 1)
+    }
+  }
+
+  @Test func aReadRunsWhileAWriteIsUnderWayAndSeesTheRowsBeforeIt() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let latch = Latch()
+      let write = Task {
+        try await db.write { tx in
+          try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+          try latch.hold()
+        }
+      }
+      try await latch.waitEntered()
+      // the write is held until this read has returned: a read that waited for it would end both by `patience`
+      let seen = try await count(db)
+      latch.release()
+      try await write.value
+      #expect(seen == 0, "the read saw \(seen) rows of a write not committed")
+      #expect(try await count(db) == 1)
+    }
+  }
+}
+
+private struct NotCancelled: Error {}
+
+/// Runs `body` in a task cancelled before it starts.
+private func cancelled(_ body: @escaping @Sendable () async throws -> Void) async throws {
+  let task = Task {
+    withUnsafeCurrentTask { $0?.cancel() }
+    guard Task.isCancelled else { throw NotCancelled() }
+    try await body()
+  }
+  try await task.value
+}

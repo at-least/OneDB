@@ -45,6 +45,9 @@ public final class SQLiteDatabase: Sendable {
   /// One IMMEDIATE transaction, rolled back when `body` throws; writes run one at a time, in the order called.
   /// Synchronous, so nothing is awaited while the write lock is held. Cancelled before it starts: `CancellationError`
   /// and the body never runs; once started, it runs to its end.
+  ///
+  /// `body` runs on the writer's thread, outside the caller's task: a `@TaskLocal` has its default value there and
+  /// `Task.isCancelled` is false. Read either before the call, into a constant `body` captures.
   @discardableResult
   public func write<T: Sendable>(_ body: @Sendable (SQLiteWriteTx) throws -> T) async throws -> T {
     try await writer.perform { connection in
@@ -129,7 +132,8 @@ public final class SQLiteDatabase: Sendable {
     fatalError("unavailable")
   }
 
-  /// One snapshot, taken when `body` starts; reads run side by side. Cancellation as `write`'s.
+  /// One snapshot, taken when `body` starts; reads run side by side. Cancellation, and a `@TaskLocal` in
+  /// `body`, as `write`'s.
   ///
   /// Past `limit`, counted from the call, a body still waiting for a reader never runs, and one that started has its
   /// running statement stopped and its later ones refused: `SQLiteError.timedOut`. A body that asks SQLite for

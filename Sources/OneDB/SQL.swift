@@ -149,8 +149,8 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     )
     public mutating func appendInterpolation<T>(_ value: T) {}
 
-    /// Its values are compared as they are, without the column's type a written list gets: integers find nothing in
-    /// a TEXT column holding their digits.
+    /// Written `IN (\(ids))`: one parameter whatever its length. Its values are compared as they are,
+    /// without the column's type a written list gets: integers find nothing in a TEXT column holding their digits.
     public mutating func appendInterpolation(_ values: [Int64]) {
       appendList("[" + values.map { String($0) }.joined(separator: ",") + "]")
     }

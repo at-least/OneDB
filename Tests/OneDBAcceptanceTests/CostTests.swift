@@ -52,4 +52,31 @@ import Testing
       #expect(ofAReader == 0)
     }
   }
+
+  @Test func totalChangesReadTwiceInAWriteCountsTheRowsItsStatementsTouchedAndNoChangeOfTheSchema()
+    async throws
+  {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let counts: [Int64] = try await db.write { tx in
+        func count() throws -> Int64 { try tx.value("SELECT total_changes()") ?? -1 }
+        var counts = [try count()]
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")
+        counts.append(try count())
+        try tx.execute("UPDATE \"t\" SET \"x\" = \"x\"")
+        counts.append(try count())
+        try tx.execute("DELETE FROM \"t\" WHERE \"x\" = 9")
+        counts.append(try count())
+        try tx.execute("CREATE TABLE \"u\" AS SELECT \"x\" FROM \"t\"")
+        try tx.execute("DROP TABLE \"u\"")
+        try tx.execute("PRAGMA user_version = 7")
+        counts.append(try count())
+        return counts
+      }
+      let added = zip(counts.dropFirst(), counts).map { $0 - $1 }
+      #expect(
+        added == [3, 3, 0, 0],
+        "an INSERT of 3, an UPDATE of 3 to what they were, a DELETE of none, the schema: \(added)")
+    }
+  }
 }

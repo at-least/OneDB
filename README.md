@@ -39,10 +39,11 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
   one row its INSERT made, read with a `RETURNING rowid` it adds; an INSERT that may insert none is run with `row`
   and a RETURNING of its own, which gives nil), and everything a read has.
-- `read` is one snapshot, taken when the body starts. Reads run side by side. Inside it: `rows` and `row` (at most
-  one row, a second refused), `values` and `value` for a statement of one column (`value` is nil for no row and for
-  NULL), and `prepare`, which checks a statement against the schema and runs nothing: what a test that prepares
-  every statement of a program calls.
+- `read` is one snapshot, taken when the body starts: a read whose body asks nothing still waits for a reader and
+  opens a transaction on the file. A read and a write never wait for each other; four reads run side by side, and a
+  fifth waits for one of them. Inside it: `rows` and `row` (at most one row, a second refused), `values` and `value`
+  for a statement of one column (`value` is nil for no row and for NULL), and `prepare`, which checks a statement
+  against the schema and runs nothing: what a test that prepares every statement of a program calls.
 - The schema's version is kept in `PRAGMA user_version`, read and written inside the write that makes the change:
   there is no migrator.
 - `db.vacuum()` rebuilds the file to the size its rows need, after a large deletion: SQLite runs VACUUM in no
@@ -53,7 +54,9 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - What a write cost, for a test that bounds it, is the difference of two counts taken before and after it:
   `db.pagesWritten()`, the pages written to the log since the file was opened, each `page_size` + 24 bytes there; and,
   inside a `write`, `SELECT total_changes()`, the rows changed, those of triggers and of a full-text index's own tables
-  included (in a `read` it is 0: a reader changes none).
+  included (in a `read` it is 0: a reader changes none). Taken twice inside one `write`, the difference is the rows
+  its INSERTs, UPDATEs and DELETEs touched in between, a row set to the value it had included; a change of the schema
+  or of `user_version` counts none.
 - `close()` returns once the file is no longer open here: the calls already made run first, a call after it throws
   `SQLiteError.closed`. A database never closed closes some time after its last reference goes.
 - Until `close()` a committed write may be in the log file (`-wal`) alone, so the database is the file and its log
@@ -71,9 +74,15 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   another program's lock on the file while the read starts. A write has no limit.
 - A caller cancelled before its body starts gets `CancellationError` and the body never runs. A body that has
   started runs to its end (a read's limit apart), and its transaction commits or rolls back as it would have.
-- Every connection has a thread of its own, so a slow statement never holds one of Swift's cooperative threads.
-- A list interpolated for `IN (\(ids))` is one parameter whatever its length. Its values are compared as they are:
-  give a TEXT column a `[String]` and an INTEGER column an `[Int64]` or `[Int]`.
+  A write that must run even though its caller was cancelled (one that corrects a row after the cancel) is called inside
+  `withTaskCancellationShield` (Linux, macOS 27, iOS 27) or, on an older system, in a task of its own:
+  `try await Task { try await db.write { … } }.value`.
+- Every connection has a thread of its own, so a slow statement never holds one of Swift's cooperative threads. The
+  body runs on that thread, outside the caller's task: there a `@TaskLocal` has its default value and
+  `Task.isCancelled` is false, with no error. Read either before the call, into a constant the body captures.
+- A list interpolated for `IN (\(ids))` is one parameter whatever its length, with no `json_each` and no JSON of your
+  own. Its values are compared as they are: give a TEXT column a `[String]` and an INTEGER column an `[Int64]` or
+  `[Int]`.
 - Where SQLite takes no parameter: `\(identifier: name)` writes a table's or column's name, quoted;
   `\(literal: 3)` writes an integer (`PRAGMA user_version = \(literal: 3)`); `\(sql: part)` joins a part kept as a
   `SQL` value, its values with it.
@@ -82,7 +91,8 @@ let story: (name: String, made: Date)? = try await db.read { tx in
 - A statement stays prepared after its call and is found again by its text, up to 128 on each connection, the one
   used longest ago dropped first: a loop of one INSERT parses it once.
 - A `Date` is stored as the text `YYYY-MM-DD HH:MM:SS.SSS` in UTC, to the millisecond: it sorts as text and reads
-  plainly in the `sqlite3` program.
+  plainly in the `sqlite3` program. A column read as a `Date` must hold that form: any other text, or a number, is
+  refused.
 - Full-text search is SQLite's FTS5: `CREATE VIRTUAL TABLE … USING fts5(…)`, kept by triggers, read with
   `WHERE "notes_fts" MATCH \(term)`, the term being FTS5's query syntax. Its index keeps a deleted row's words in the
   file until it is told not to, once, when it is made:
@@ -126,8 +136,9 @@ At run time, before SQLite runs anything, a call is refused when
   view or trigger);
 - a read's statement would write;
 - `execute` is given a statement that returns rows, or `rows` one that returns none;
-- a value was interpolated where SQLite takes no parameter (inside quotes, or in a name's place), or as the whole
-  first term of an `ORDER BY`, `GROUP BY` or `PARTITION BY`, where it would be a constant that orders nothing;
+- a value was interpolated where SQLite takes no parameter (inside quotes, where a pattern is written `LIKE '%' ||
+  \(term) || '%'` instead, or in a name's place), or as the whole first term of an `ORDER BY`, `GROUP BY` or
+  `PARTITION BY`, where it would be a constant that orders nothing;
 - `value` or `values` is given a statement of more than one column;
 - the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values interpolated and
   no others;
