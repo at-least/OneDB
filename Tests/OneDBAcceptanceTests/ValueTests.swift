@@ -158,13 +158,23 @@ extension ValueTests {
     }
   }
 
-  @Test func aMismatchShowsTheStoredValueWithItsStorageClass() async throws {
+  /// A program logs an error's words, and the value may be what its user wrote.
+  @Test(arguments: [
+    SQLiteValue.text("a private note"), .integer(86_753_090), .real(8675.309),
+    .blob(Data("a private note".utf8)),
+  ])
+  func aMismatchSaysTheKindAndNeverTheValue(_ value: SQLiteValue) async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      let row = try #require(try await db.read { tx in try tx.row("SELECT 2 AS \"two\"") })
-      let refused = #expect(throws: SQLiteError.self) { _ = try row["two"] as String }
-      let words = refused?.description ?? ""
-      #expect(words.contains("holds INTEGER 2, which does not read as String"), "it says: \(words)")
+      let row = try #require(try await db.read { tx in try tx.row("SELECT \(value) AS \"c\"") })
+      let refused = try #require(
+        #expect(throws: SQLiteError.self) { _ = try row["c"] as Bool })
+      for words in ["\(refused)", refused.localizedDescription] {
+        #expect(words.contains("which does not read as Bool"), "it says: \(words)")
+        #expect(!words.contains("private") && !words.contains("8675"), "it says: \(words)")
+      }
+      guard case .mismatch(_, _, _, let found) = refused else { return }
+      #expect(found == value)
     }
   }
 

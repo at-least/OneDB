@@ -88,19 +88,19 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .mismatch(column: "c", sql: "S", wanted: "Int64", found: .text("x")),
-    "column `c` of `S` holds TEXT 'x', which does not read as Int64: read it as the type it holds, or convert it in the SQL"
+    "column `c` of `S` holds TEXT, which does not read as Int64: read it as the type it holds, or convert it in the SQL (the value is in this error's `found`)"
   ),
   (
     .mismatch(column: "c", sql: "S", wanted: "Int", found: .real(2.5)),
-    "column `c` of `S` holds REAL 2.5, which does not read as Int: read it as the type it holds, or convert it in the SQL"
+    "column `c` of `S` holds REAL, which does not read as Int: read it as the type it holds, or convert it in the SQL (the value is in this error's `found`)"
   ),
   (
     .mismatch(column: "c", sql: "S", wanted: "String", found: .blob(Data([0, 1, 2]))),
-    "column `c` of `S` holds a BLOB of 3 bytes, which does not read as String: read it as the type it holds, or convert it in the SQL"
+    "column `c` of `S` holds BLOB, which does not read as String: read it as the type it holds, or convert it in the SQL (the value is in this error's `found`)"
   ),
   (
     .mismatch(column: "c", sql: "S", wanted: "Date?", found: .integer(5)),
-    "column `c` of `S` holds INTEGER 5, which does not read as Date? (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC): read it as the type it holds, or convert it in the SQL"
+    "column `c` of `S` holds INTEGER, which does not read as Date? (TEXT YYYY-MM-DD HH:MM:SS.SSS, UTC): read it as the type it holds, or convert it in the SQL (the value is in this error's `found`)"
   ),
   (
     .dateOutOfRange(

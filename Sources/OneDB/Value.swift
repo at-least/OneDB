@@ -7,12 +7,13 @@ public enum SQLiteValue: Hashable, Sendable {
   case blob(Data)
   case null
 
-  var shown: String {
+  /// The kind alone, for an error's words: a program logs them, and the value may be what its user wrote.
+  var kind: String {
     switch self {
-    case .integer(let value): "INTEGER \(value)"
-    case .real(let value): "REAL \(value)"
-    case .text(let value): "TEXT '\(value)'"
-    case .blob(let value): "a BLOB of \(value.count) bytes"
+    case .integer: "INTEGER"
+    case .real: "REAL"
+    case .text: "TEXT"
+    case .blob: "BLOB"
     case .null: "NULL"
     }
   }
