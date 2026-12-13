@@ -34,10 +34,11 @@ import Testing
 
   @Test func theHighestParameterNumberIsTheLimitOfTheSQLiteLinked() throws {
     var handle: OpaquePointer?
-    defer { sqlite3_close_v2(handle) }
-    try #require(sqlite3_open_v2(":memory:", &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
-    #expect(
-      SQL.highestParameterNumber == Int(sqlite3_limit(handle, SQLITE_LIMIT_VARIABLE_NUMBER, -1)))
+    defer { unsafe sqlite3_close_v2(handle) }
+    let code = unsafe sqlite3_open_v2(":memory:", &handle, SQLITE_OPEN_READWRITE, nil)
+    try #require(code == SQLITE_OK)
+    let limit = unsafe sqlite3_limit(handle, SQLITE_LIMIT_VARIABLE_NUMBER, -1)
+    #expect(SQL.highestParameterNumber == Int(limit))
   }
 
   @Test func halfOfSQLitesParameterNumbersInValuesStillStandApartAsParameters() throws {

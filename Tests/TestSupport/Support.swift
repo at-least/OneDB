@@ -1,6 +1,6 @@
-import Dispatch
-import Foundation
-import OneDB
+public import Dispatch
+public import Foundation
+public import OneDB
 import Synchronization
 
 public let packageRoot = URL(filePath: #filePath).deletingLastPathComponent()
@@ -120,7 +120,7 @@ public final class CallOrder: TaskExecutor {
 
   public func enqueue(_ job: consuming ExecutorJob) {
     let job = UnownedJob(job)
-    queue.async { job.runSynchronously(on: self.asUnownedTaskExecutor()) }
+    queue.async { unsafe job.runSynchronously(on: self.asUnownedTaskExecutor()) }
   }
 
   public func allCalled() async {
@@ -146,7 +146,7 @@ public func openPaths() -> [String] {
   #if canImport(Darwin)
     return (0..<getdtablesize()).compactMap { descriptor in
       var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
-      guard fcntl(descriptor, F_GETPATH, &buffer) != -1 else { return nil }
+      guard unsafe fcntl(descriptor, F_GETPATH, &buffer) != -1 else { return nil }
       return String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
     }
   #else

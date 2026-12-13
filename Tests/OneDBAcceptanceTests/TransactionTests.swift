@@ -289,9 +289,9 @@ import Testing
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       nonisolated(unsafe) var kept: SQLiteWriteTx?
-      try await db.write { tx in kept = tx }
+      try await db.write { tx in unsafe kept = tx }
       #expect(throws: SQLiteError.transactionEnded) {
-        try kept?.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        try unsafe kept?.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
       }
       #expect(try await count(db) == 0)
     }

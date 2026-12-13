@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// A class, so that each row holds one reference to its statement's column names and not a copy.
 final class Columns: Sendable {

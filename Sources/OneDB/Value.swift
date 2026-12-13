@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 public enum SQLiteValue: Hashable, Sendable {
   case integer(Int64)

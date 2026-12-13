@@ -16,20 +16,21 @@ struct Child {
 
   init(_ executable: String, arguments: [String]) throws {
     var pipe: [Int32] = [0, 0]
-    guard Foundation.pipe(&pipe) == 0 else { throw POSIXError(.EMFILE) }
+    guard unsafe Foundation.pipe(&pipe) == 0 else { throw POSIXError(.EMFILE) }
     #if canImport(Darwin)
       var actions: posix_spawn_file_actions_t?
     #else
-      var actions = posix_spawn_file_actions_t()
+      var actions = unsafe posix_spawn_file_actions_t()
     #endif
-    posix_spawn_file_actions_init(&actions)
-    defer { posix_spawn_file_actions_destroy(&actions) }
-    posix_spawn_file_actions_adddup2(&actions, pipe[1], 1)
-    posix_spawn_file_actions_addclose(&actions, pipe[0])
-    let argv: [UnsafeMutablePointer<CChar>?] = ([executable] + arguments).map { strdup($0) } + [nil]
-    defer { for arg in argv { free(arg) } }
+    unsafe posix_spawn_file_actions_init(&actions)
+    defer { unsafe posix_spawn_file_actions_destroy(&actions) }
+    unsafe posix_spawn_file_actions_adddup2(&actions, pipe[1], 1)
+    unsafe posix_spawn_file_actions_addclose(&actions, pipe[0])
+    let argv: [UnsafeMutablePointer<CChar>?] =
+      unsafe ([executable] + arguments).map { unsafe strdup($0) } + [nil]
+    defer { for unsafe arg in unsafe argv { unsafe free(arg) } }
     var pid: pid_t = 0
-    let code = posix_spawn(&pid, executable, &actions, nil, argv, environ)
+    let code = unsafe posix_spawn(&pid, executable, &actions, nil, argv, environ)
     close(pipe[1])
     guard code == 0 else {
       close(pipe[0])
@@ -45,7 +46,7 @@ struct Child {
       DispatchQueue.global().async {
         var bytes: [UInt8] = []
         var byte: UInt8 = 0
-        while read(output, &byte, 1) == 1 {
+        while unsafe read(output, &byte, 1) == 1 {
           if byte == 10 {
             return continuation.resume(returning: String(decoding: bytes, as: UTF8.self))
           }
@@ -59,7 +60,7 @@ struct Child {
   func kill() -> Int32 {
     _ = Foundation.kill(pid, SIGKILL)
     var status: Int32 = 0
-    waitpid(pid, &status, 0)
+    unsafe waitpid(pid, &status, 0)
     close(output)
     return status & 0x7f
   }

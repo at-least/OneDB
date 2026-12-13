@@ -89,7 +89,7 @@ private struct NotCancelled: Error {}
 /// Runs `body` in a task cancelled before it starts.
 private func cancelled(_ body: @escaping @Sendable () async throws -> Void) async throws {
   let task = Task {
-    withUnsafeCurrentTask { $0?.cancel() }
+    unsafe withUnsafeCurrentTask { unsafe $0?.cancel() }
     guard Task.isCancelled else { throw NotCancelled() }
     try await body()
   }

@@ -1,7 +1,13 @@
 // swift-tools-version: 6.4
 import PackageDescription
 
-let strict: [SwiftSetting] = [.treatAllWarnings(as: .error)]
+// every check the compiler has that no target needs to be without
+let strict: [SwiftSetting] = [
+  .treatAllWarnings(as: .error), .enableUpcomingFeature("ExistentialAny"),
+  .enableUpcomingFeature("MemberImportVisibility"),
+  .enableUpcomingFeature("InternalImportsByDefault"),
+  .strictMemorySafety(),
+]
 
 /// The same for the library and the program, whose own code asks which parts SQLite was built without.
 let sqlite: [CSetting] = [

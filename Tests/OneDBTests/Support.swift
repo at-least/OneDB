@@ -12,18 +12,18 @@ struct SQLiteSaid: Error, CustomStringConvertible {
 /// Holds what `sql` left open (a lock, a transaction) until the caller closes it with `sqlite3_close_v2`.
 func otherConnection(_ path: String, flags: Int32, running sql: String) throws -> OpaquePointer {
   var opened: OpaquePointer?
-  let code = sqlite3_open_v2(path, &opened, flags, nil)
-  guard code == SQLITE_OK, let opened else {
-    sqlite3_close_v2(opened)
+  let code = unsafe sqlite3_open_v2(path, &opened, flags, nil)
+  guard code == SQLITE_OK, let opened = unsafe opened else {
+    unsafe sqlite3_close_v2(opened)
     throw SQLiteSaid(code: code, message: "cannot open \(path)")
   }
-  let ran = sqlite3_exec(opened, sql, nil, nil, nil)
+  let ran = unsafe sqlite3_exec(opened, sql, nil, nil, nil)
   guard ran == SQLITE_OK else {
-    let said = SQLiteSaid(code: ran, message: String(cString: sqlite3_errmsg(opened)))
-    sqlite3_close_v2(opened)
+    let said = unsafe SQLiteSaid(code: ran, message: String(cString: sqlite3_errmsg(opened)))
+    unsafe sqlite3_close_v2(opened)
     throw said
   }
-  return opened
+  return unsafe opened
 }
 
 func freshDatabase(_ folder: URL, readers: Int, busyTimeout: Duration = .seconds(10)) async throws

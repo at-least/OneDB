@@ -84,15 +84,16 @@ private let authorize:
     UnsafePointer<CChar>?,
     UnsafePointer<CChar>?
   ) -> Int32 = { box, action, name, argument, schema, _ in
-    guard let box else { return SQLITE_DENY }
-    let authorizer = Unmanaged<Authorizer>.fromOpaque(box).takeUnretainedValue()
+    guard let box = unsafe box else { return SQLITE_DENY }
+    // the connection holds its authorizer, and SQLite calls this only inside the connection's own calls
+    let authorizer = unsafe Unmanaged<Authorizer>.fromOpaque(box).takeUnretainedValue()
     // only a PRAGMA's strings are converted: every column read calls this
     let isPragma = action == SQLITE_PRAGMA
     let verdict = Authorizer.verdict(
       action: action,
-      pragmaName: isPragma ? name.map { String(cString: $0) } : nil,
-      pragmaArgument: isPragma ? argument.map { String(cString: $0) } : nil,
-      schema: isPragma ? schema.map { String(cString: $0) } : nil,
+      pragmaName: unsafe isPragma ? name.map { unsafe String(cString: $0) } : nil,
+      pragmaArgument: unsafe isPragma ? argument.map { unsafe String(cString: $0) } : nil,
+      schema: unsafe isPragma ? schema.map { unsafe String(cString: $0) } : nil,
       mode: authorizer.mode)
     authorizer.report.note(verdict)
     if case .deny = verdict { return SQLITE_DENY }
@@ -129,16 +130,18 @@ final class ReadLimit: Sendable {
   }
 }
 
-/// `@unchecked Sendable`: used by one thread at a time, the opener's until its lane's thread starts.
-final class Connection: @unchecked Sendable {
+/// `@unchecked Sendable`: used by one thread at a time, the opener's until its lane's thread starts, but for `interrupt`.
+/// `@safe`: `handle` is open from `init` to `close()`, the last call; a kept statement is dropped from its dictionary
+/// where it is finalized; a text SQLite lends (an error's, a column's) is copied before the next call.
+@safe final class Connection: @unchecked Sendable {
   private let handle: OpaquePointer
   private let authorizer = Authorizer()
 
   static let keptLimit = 128
-  private var kept: [String: (statement: OpaquePointer, used: UInt64, makesSchema: Bool)] = [:]
+  private var kept: [String: (statement: Statement, used: UInt64, makesSchema: Bool)] = [:]
   private var used: UInt64 = 0
   /// Apart from `kept`: prepared with transaction control allowed, which a body's `COMMIT` must never find.
-  private var ownKept: [String: OpaquePointer] = [:]
+  private var ownKept: [String: Statement] = [:]
   var keptCount: Int { kept.count }
   func keeps(_ sql: String) -> Bool { kept[sql] != nil }
 
@@ -183,7 +186,7 @@ final class Connection: @unchecked Sendable {
   /// Made here and opened after: sqlite3_open_v2 takes no flag that refuses a file already there. With the
   /// permissions SQLite gives a file it makes.
   private static func makeFile(at path: String) throws(SQLiteError) {
-    let made = open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o644)
+    let made = unsafe open(path, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0o644)
     let reason = errno
     guard made >= 0 else {
       if reason == EEXIST { throw .fileExists(path: path) }
@@ -191,7 +194,7 @@ final class Connection: @unchecked Sendable {
         path: path,
         SQLiteFailure(
           code: SQLITE_CANTOPEN, extendedCode: SQLITE_CANTOPEN,
-          message: String(cString: strerror(reason)), sql: "", step: .open))
+          message: unsafe String(cString: strerror(reason)), sql: "", step: .open))
     }
     _ = Foundation.close(made)
   }
@@ -200,7 +203,7 @@ final class Connection: @unchecked Sendable {
   private func refuseNoDatabase(_ path: String, file: SQLiteFile) throws(SQLiteError) {
     // before the pages are counted: another process making the database now has written none or its first whole
     var found = stat()
-    let isEmpty = stat(path, &found) != 0 || found.st_size == 0
+    let isEmpty = unsafe stat(path, &found) != 0 || found.st_size == 0
     guard try pragma("PRAGMA page_count", during: .open) == "0" else { return }
     if isEmpty && file != .mustExist { return }
     throw Self.refusedToOpen(
@@ -217,29 +220,31 @@ final class Connection: @unchecked Sendable {
     let flags =
       SQLITE_OPEN_READWRITE | (file == .madeIfMissing ? SQLITE_OPEN_CREATE : 0)
       | SQLITE_OPEN_NOMUTEX | SQLITE_OPEN_EXRESCODE
-    let code = sqlite3_open_v2(path, &opened, flags, nil)
-    guard code == SQLITE_OK, let opened else {
-      let message = opened.map { String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
-      let isMissing = file != .madeIfMissing && opened.map { sqlite3_system_errno($0) } == ENOENT
-      sqlite3_close_v2(opened)
+    let code = unsafe sqlite3_open_v2(path, &opened, flags, nil)
+    guard code == SQLITE_OK, let opened = unsafe opened else {
+      let message =
+        unsafe opened.map { unsafe String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
+      let isMissing =
+        unsafe file != .madeIfMissing && opened.map { unsafe sqlite3_system_errno($0) } == ENOENT
+      unsafe sqlite3_close_v2(opened)
       if isMissing { throw .noFile(path: path) }
       throw .cannotOpen(
         path: path,
         SQLiteFailure(code: code & 0xff, extendedCode: code, message: message, sql: "", step: .open)
       )
     }
-    handle = opened
-    let box = Unmanaged.passUnretained(authorizer).toOpaque()
-    sqlite3_set_authorizer(handle, authorize, box)
+    unsafe handle = unsafe opened
+    let box = unsafe Unmanaged.passUnretained(authorizer).toOpaque()
+    unsafe sqlite3_set_authorizer(handle, authorize, box)
     let timeout = busyTimeout.components
-    sqlite3_busy_timeout(
+    unsafe sqlite3_busy_timeout(
       handle, Int32(clamping: timeout.seconds * 1000 + timeout.attoseconds / 1_000_000_000_000_000))
     do throws(SQLiteError) {
       if writer {
         try refuseNoDatabase(path, file: file)
         let mode = try pragma("PRAGMA journal_mode = WAL", during: .open)
         // SQLite opens a file it may not write for reading alone, and says so only at the first write
-        guard sqlite3_db_readonly(handle, "main") == 0 else {
+        guard unsafe sqlite3_db_readonly(handle, "main") == 0 else {
           throw Self.refusedToOpen(
             path, saying: "this process may read the file but not write it: make the file writable")
         }
@@ -264,16 +269,16 @@ final class Connection: @unchecked Sendable {
   }
 
   func close() {
-    for entry in kept.values { sqlite3_finalize(entry.statement) }
+    for entry in kept.values { unsafe entry.statement.finalize() }
     kept = [:]
-    for statement in ownKept.values { sqlite3_finalize(statement) }
+    for statement in ownKept.values { unsafe statement.finalize() }
     ownKept = [:]
-    sqlite3_close_v2(handle)
+    unsafe sqlite3_close_v2(handle)
   }
 
   /// Stopped by sqlite3_interrupt, not by a progress handler, which SQLite never asks during the one step of a
   /// `SELECT count(*)`. Called from any thread, under `ReadLimit`'s lock.
-  fileprivate func interrupt() { sqlite3_interrupt(handle) }
+  fileprivate func interrupt() { unsafe sqlite3_interrupt(handle) }
 
   /// `body` holds none of the package's own statements: a ROLLBACK stopped halfway would leave its transaction open.
   func limited<T>(to limit: ReadLimit, _ body: () throws -> T) throws -> T {
@@ -302,7 +307,7 @@ final class Connection: @unchecked Sendable {
   }
 
   private func statement(for sql: String, pieces: [String]) throws(SQLiteError)
-    -> (statement: OpaquePointer, makesSchema: Bool)
+    -> (statement: Statement, makesSchema: Bool)
   {
     used += 1
     if let found = kept[sql] {
@@ -311,7 +316,7 @@ final class Connection: @unchecked Sendable {
     }
     let (made, makesSchema) = try makeStatement(sql, pieces: pieces)
     if kept.count >= Self.keptLimit, let oldest = kept.min(by: { $0.value.used < $1.value.used }) {
-      sqlite3_finalize(oldest.value.statement)
+      unsafe oldest.value.statement.finalize()
       kept[oldest.key] = nil
     }
     kept[sql] = (made, used, makesSchema)
@@ -320,7 +325,7 @@ final class Connection: @unchecked Sendable {
 
   /// The caller finalizes the statement.
   private func makeStatement(_ sql: String, pieces: [String]) throws(SQLiteError)
-    -> (statement: OpaquePointer, makesSchema: Bool)
+    -> (statement: Statement, makesSchema: Bool)
   {
     let (made, makesSchema) = try prepare(sql, as: .body)
     do throws(SQLiteError) {
@@ -333,7 +338,7 @@ final class Connection: @unchecked Sendable {
         throw .valueOrdersNothing(sql: sql, valueNumber: valueNumber)
       }
     } catch {
-      sqlite3_finalize(made)
+      unsafe made.finalize()
       throw error
     }
     return (made, makesSchema)
@@ -342,45 +347,39 @@ final class Connection: @unchecked Sendable {
   /// A hand-written `?1`, or a value's own name written again, is that value's parameter: `made` hides both, so the
   /// text is parsed again with its values apart.
   private func writesAValuesParameterByHand(
-    _ pieces: [String], in made: OpaquePointer, sql: String
+    _ pieces: [String], in made: Statement, sql: String
   ) throws(SQLiteError) -> Bool {
     guard let apart = SQL.valuesApart(in: pieces) else { return false }
     // `made`'s own text but for its parameters: its verdicts were reported by the first parse
     let (code, statement) = apart.text.withCString { text in
-      let parsed = parse(text, as: .body)
-      return (parsed.code, parsed.statement)
+      let (code, statement, _, _) = unsafe parse(text, as: .body)
+      return (code, statement)
     }
-    defer { sqlite3_finalize(statement) }
+    defer { unsafe statement?.finalize() }
     // not a text SQLite refused, which the check below would take it for
     if code & 0xff == SQLITE_INTERRUPT { throw failure(code, for: sql) }
     return SQL.writesAValuesParameterByHand(
-      valueCount: pieces.count - 1, names: parameterNames(of: made),
-      namesApart: code == SQLITE_OK ? parameterNames(of: statement) : nil,
+      valueCount: pieces.count - 1, names: made.parameterNames,
+      namesApart: code == SQLITE_OK ? statement?.parameterNames ?? [] : nil,
       apartAsParameters: apart.asParameters)
   }
 
-  private func ownStatement(for sql: String) throws(SQLiteError) -> OpaquePointer {
+  private func ownStatement(for sql: String) throws(SQLiteError) -> Statement {
     if let found = ownKept[sql] { return found }
     let made = try prepare(sql, as: .own).statement
     ownKept[sql] = made
     return made
   }
 
-  /// A statement not reset holds its connection's read of the file open.
-  private func rest(_ statement: OpaquePointer) {
-    sqlite3_reset(statement)
-    sqlite3_clear_bindings(statement)
-  }
-
-  var isInTransaction: Bool { sqlite3_get_autocommit(handle) == 0 }
+  var isInTransaction: Bool { unsafe sqlite3_get_autocommit(handle) == 0 }
 
   private func steppingOwn<T>(
-    _ sql: String, _ steps: (OpaquePointer) throws(SQLiteError) -> T
+    _ sql: String, _ steps: (Statement) throws(SQLiteError) -> T
   ) throws(SQLiteError) -> T {
     let statement = try ownStatement(for: sql)
     authorizer.mode = .own
     defer { authorizer.mode = .body }
-    defer { rest(statement) }
+    defer { statement.rest() }
     return try steps(statement)
   }
 
@@ -417,7 +416,7 @@ final class Connection: @unchecked Sendable {
   var pagesWritten: Int64 {
     var pages: Int64 = 0
     var highest: Int64 = 0
-    let code = sqlite3_db_status64(handle, SQLITE_DBSTATUS_CACHE_WRITE, &pages, &highest, 0)
+    let code = unsafe sqlite3_db_status64(handle, SQLITE_DBSTATUS_CACHE_WRITE, &pages, &highest, 0)
     precondition(code == SQLITE_OK, "SQLite has no count of the pages written (\(code))")
     return pages
   }
@@ -440,23 +439,23 @@ final class Connection: @unchecked Sendable {
   /// Its failure holds `sql`, for a crash's words; one that reaches a caller loses it in `naming`.
   private func runOwn(_ sql: String) throws(SQLiteError) {
     try steppingOwn(sql) { statement throws(SQLiteError) in
-      var code = sqlite3_step(statement)
-      while code == SQLITE_ROW { code = sqlite3_step(statement) }
+      var code = statement.step()
+      while code == SQLITE_ROW { code = statement.step() }
       guard code == SQLITE_DONE else { throw failure(code, for: sql) }
     }
   }
 
   private func answerOfOwn(_ sql: String) throws(SQLiteError) -> [String] {
     try steppingOwn(sql) { statement throws(SQLiteError) in
-      let code = sqlite3_step(statement)
+      let code = statement.step()
       // a PRAGMA that answers nothing is the package's mistake, not SQLite's failure
       guard code == SQLITE_ROW || code == SQLITE_DONE else { throw failure(code, for: sql) }
       guard code == SQLITE_ROW else { preconditionFailure("\(sql) gave no answer") }
-      return (0..<sqlite3_column_count(statement)).map {
-        guard let text = sqlite3_column_text(statement, $0) else {
+      return (0..<statement.columnCount).map {
+        guard let text = statement.text(at: $0) else {
           preconditionFailure("\(sql) answered NULL")
         }
-        return String(cString: text)
+        return text
       }
     }
   }
@@ -507,14 +506,14 @@ final class Connection: @unchecked Sendable {
   func execute(_ sql: String, binding binds: [(any SQLiteConvertible)?], pieces: [String])
     throws(SQLiteError) -> Executed
   {
-    let before = sqlite3_total_changes64(handle)
+    let before = unsafe sqlite3_total_changes64(handle)
     let (statement, makesSchema) = try statement(for: sql, pieces: pieces)
-    defer { rest(statement) }
-    guard sqlite3_column_count(statement) == 0 else {
+    defer { statement.rest() }
+    guard statement.columnCount == 0 else {
       throw .wrongCall(sql: sql, returnsRows: true)
     }
     try bind(binds, to: statement, sql: sql)
-    let code = sqlite3_step(statement)
+    let code = statement.step()
     guard code == SQLITE_DONE else { throw failure(code, for: sql) }
     // written `temp.name` with no TEMP, a table, a view or a trigger is made temporary and the authorizer is told
     // of an ordinary one: what the statement left in the temporary schema shows it
@@ -527,7 +526,8 @@ final class Connection: @unchecked Sendable {
     }
     // SQLite's count stays an earlier statement's after one that is no INSERT, UPDATE or DELETE: such a one leaves
     // the total as it was
-    return .changed(sqlite3_total_changes64(handle) == before ? 0 : Int(sqlite3_changes64(handle)))
+    return unsafe .changed(
+      sqlite3_total_changes64(handle) == before ? 0 : Int(sqlite3_changes64(handle)))
   }
 
   func rows(
@@ -537,22 +537,22 @@ final class Connection: @unchecked Sendable {
     oneColumn: Bool
   ) throws(SQLiteError) -> [SQLiteRow] {
     let statement = try statement(for: sql, pieces: pieces).statement
-    defer { rest(statement) }
+    defer { statement.rest() }
     // SQLite calls the EXPLAIN of a write a write, though it runs nothing of it
-    if readOnly && sqlite3_stmt_readonly(statement) == 0 && sqlite3_stmt_isexplain(statement) == 0 {
+    if readOnly && statement.writes && !statement.isExplain {
       throw .writeInRead(sql: sql)
     }
-    guard sqlite3_column_count(statement) > 0 else {
+    guard statement.columnCount > 0 else {
       throw .wrongCall(sql: sql, returnsRows: false)
     }
-    if oneColumn && sqlite3_column_count(statement) != 1 {
-      throw .notOneColumn(sql: sql, columns: columnNames(of: statement))
+    if oneColumn && statement.columnCount != 1 {
+      throw .notOneColumn(sql: sql, columns: statement.columnNames)
     }
     try bind(binds, to: statement, sql: sql)
     var columns: Columns?
     var rows: [SQLiteRow] = []
     while true {
-      let code = sqlite3_step(statement)
+      let code = statement.step()
       if code == SQLITE_DONE { return rows }
       guard code == SQLITE_ROW else { throw failure(code, for: sql) }
       if atMostOne && !rows.isEmpty { throw .severalRows(sql: sql) }
@@ -562,11 +562,11 @@ final class Connection: @unchecked Sendable {
         columns
         ?? Columns(
           sql: sql,
-          names: columnNames(of: statement))
+          names: statement.columnNames)
       columns = shared
       var values: [SQLiteValue] = []
       for (i, name) in shared.names.enumerated() {
-        guard let value = value(in: statement, column: Int32(i)) else {
+        guard let value = statement.value(at: Int32(i)) else {
           throw .notUTF8(column: name, sql: sql)
         }
         values.append(value)
@@ -576,61 +576,56 @@ final class Connection: @unchecked Sendable {
   }
 
   private func prepare(_ sql: String, as mode: ParseMode) throws(SQLiteError)
-    -> (statement: OpaquePointer, makesSchema: Bool)
+    -> (statement: Statement, makesSchema: Bool)
   {
     guard !sql.utf8.contains(0) else { throw .nulInSQL(sql: sql) }
-    let prepared: Result<(statement: OpaquePointer, makesSchema: Bool), SQLiteError> =
+    let prepared: Result<(statement: Statement, makesSchema: Bool), SQLiteError> =
       sql.withCString { text in
-        let first = parse(text, as: mode)
-        guard first.code == SQLITE_OK else {
-          switch first.report.refusal {
+        let (code, made, end, report) = unsafe parse(text, as: mode)
+        guard code == SQLITE_OK else {
+          switch report.refusal {
           case .transactionControl: return .failure(.transactionControl(sql: sql))
           case .connectionSetting: return .failure(.connectionSetting(sql: sql))
-          case nil: return .failure(failure(first.code, for: sql))
+          case nil: return .failure(failure(code, for: sql))
           }
         }
-        guard let statement = first.statement else { return .failure(.noStatement(sql: sql)) }
-        if let tail = first.tail, tail.pointee != 0 {
-          let rest = parse(tail, as: .tail)
-          if rest.code != SQLITE_OK || rest.statement != nil {
-            sqlite3_finalize(rest.statement)
-            sqlite3_finalize(statement)
+        guard let statement = made else { return .failure(.noStatement(sql: sql)) }
+        // `end` points into `text`, whose last byte is the NUL that ends it
+        if let end = unsafe end, unsafe end.pointee != 0 {
+          let (code, second, _, _) = unsafe parse(end, as: .tail)
+          if code != SQLITE_OK || second != nil {
+            unsafe second?.finalize()
+            unsafe statement.finalize()
             return .failure(.severalStatements(sql: sql))
           }
         }
-        return .success((statement, first.report.makesSchema))
+        return .success((statement, report.makesSchema))
       }
     return try prepared.get()
   }
 
   private func parse(_ text: UnsafePointer<CChar>, as mode: ParseMode)
-    -> (code: Int32, statement: OpaquePointer?, tail: UnsafePointer<CChar>?, report: ParseReport)
+    -> (code: Int32, statement: Statement?, tail: UnsafePointer<CChar>?, report: ParseReport)
   {
     authorizer.mode = mode
     authorizer.report = ParseReport()
     defer { authorizer.mode = .body }
     var statement: OpaquePointer?
     var tail: UnsafePointer<CChar>?
-    let code = sqlite3_prepare_v3(handle, text, -1, 0, &statement, &tail)
-    return (code, statement, tail, authorizer.report)
-  }
-
-  private func columnNames(of statement: OpaquePointer) -> [String] {
-    (0..<sqlite3_column_count(statement)).map {
-      String(cString: sqlite3_column_name(statement, $0))
-    }
+    let code = unsafe sqlite3_prepare_v3(handle, text, -1, 0, &statement, &tail)
+    return unsafe (code, statement.map { unsafe Statement($0) }, unsafe tail, authorizer.report)
   }
 
   func check(_ sql: String, pieces: [String]) throws(SQLiteError) {
     // never a kept statement: SQLite parses one of those again only when it is stepped, so a column renamed since
     // would pass
-    sqlite3_finalize(try makeStatement(sql, pieces: pieces).statement)
+    try unsafe makeStatement(sql, pieces: pieces).statement.finalize()
   }
 
-  private func checkParameters(of statement: OpaquePointer, sql: String, valueCount: Int)
+  private func checkParameters(of statement: Statement, sql: String, valueCount: Int)
     throws(SQLiteError)
   {
-    switch SQL.parameterFault(names: parameterNames(of: statement), valueCount: valueCount) {
+    switch SQL.parameterFault(names: statement.parameterNames, valueCount: valueCount) {
     case nil: break
     case .valueNotAParameter(let valueNumber):
       throw .valueNotAParameter(sql: sql, valueNumber: valueNumber)
@@ -638,83 +633,33 @@ final class Connection: @unchecked Sendable {
     }
   }
 
-  private func parameterNames(of statement: OpaquePointer?) -> [String?] {
-    (0..<sqlite3_bind_parameter_count(statement)).map {
-      sqlite3_bind_parameter_name(statement, $0 + 1).map { String(cString: $0) }
-    }
-  }
-
   private func bind(
-    _ binds: [(any SQLiteConvertible)?], to statement: OpaquePointer, sql: String
+    _ binds: [(any SQLiteConvertible)?], to statement: Statement, sql: String
   )
     throws(SQLiteError)
   {
     try checkParameters(of: statement, sql: sql, valueCount: binds.count)
-    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     for (i, bind) in binds.enumerated() {
-      let n = Int32(i + 1)
-      let code: Int32
       let value: SQLiteValue
       do throws(DateOutOfRange) {
         value = try bind?.sqliteValue ?? .null
       } catch {
         throw .dateOutOfRange(error.date, sql: sql, valueNumber: i + 1)
       }
-      switch value {
-      case .integer(let value): code = sqlite3_bind_int64(statement, n, value)
-      case .real(let value):
-        guard !value.isNaN else { throw .notANumber(sql: sql, valueNumber: i + 1) }
-        code = sqlite3_bind_double(statement, n, value)
-      case .text(let value):
-        var text = value
-        code = text.withUTF8 { utf8 in
-          // a nil pointer would bind NULL: the empty string is bound from a static empty one
-          guard let base = utf8.baseAddress, !utf8.isEmpty else {
-            return sqlite3_bind_text64(statement, n, "", 0, transient, UInt8(SQLITE_UTF8))
-          }
-          return base.withMemoryRebound(to: CChar.self, capacity: utf8.count) {
-            sqlite3_bind_text64(statement, n, $0, UInt64(utf8.count), transient, UInt8(SQLITE_UTF8))
-          }
-        }
-      case .blob(let value):
-        code = value.withUnsafeBytes { bytes in
-          guard let base = bytes.baseAddress, !bytes.isEmpty else {
-            return sqlite3_bind_zeroblob(statement, n, 0)
-          }
-          return sqlite3_bind_blob64(statement, n, base, UInt64(bytes.count), transient)
-        }
-      case .null: code = sqlite3_bind_null(statement, n)
+      if case .real(let number) = value, number.isNaN {
+        throw .notANumber(sql: sql, valueNumber: i + 1)
       }
+      let code = statement.bind(value, at: Int32(i + 1))
       guard code == SQLITE_OK else { throw failure(code, for: sql) }
-    }
-  }
-
-  private func value(in statement: OpaquePointer, column: Int32) -> SQLiteValue? {
-    switch sqlite3_column_type(statement, column) {
-    case SQLITE_INTEGER: return .integer(sqlite3_column_int64(statement, column))
-    case SQLITE_FLOAT: return .real(sqlite3_column_double(statement, column))
-    case SQLITE_TEXT:
-      guard let text = sqlite3_column_text(statement, column) else { return .text("") }
-      let count = Int(sqlite3_column_bytes(statement, column))
-      return String(validating: UnsafeBufferPointer(start: text, count: count), as: UTF8.self).map {
-        .text($0)
-      }
-    case SQLITE_BLOB:
-      let count = Int(sqlite3_column_bytes(statement, column))
-      guard let blob = sqlite3_column_blob(statement, column), count > 0 else {
-        return .blob(Data())
-      }
-      return .blob(Data(bytes: blob, count: count))
-    default: return .null
     }
   }
 
   private func failure(_ code: Int32, for sql: String) -> SQLiteError {
     if code & 0xff == SQLITE_INTERRUPT, let limit { return stop(limit, at: sql) }
-    let extended = sqlite3_extended_errcode(handle)
+    let extended = unsafe sqlite3_extended_errcode(handle)
     let failure = SQLiteFailure(
       code: extended & 0xff, extendedCode: extended,
-      message: String(cString: sqlite3_errmsg(handle)), sql: sql, step: .statement)
+      message: unsafe String(cString: sqlite3_errmsg(handle)), sql: sql, step: .statement)
     switch code & 0xff {
     case SQLITE_BUSY: return .busy(failure)
     case SQLITE_CONSTRAINT: return .constraint(failure)

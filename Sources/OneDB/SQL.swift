@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// Made from a `StaticString` literal, which no running program can make.
 public struct SQL: Sendable, ExpressibleByStringInterpolation {

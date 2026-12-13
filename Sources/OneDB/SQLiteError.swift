@@ -1,5 +1,5 @@
 import CSQLite
-import Foundation
+public import Foundation
 
 public enum SQLiteStep: Hashable, Sendable {
   case statement

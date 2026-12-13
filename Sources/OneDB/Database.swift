@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// What the caller expects at the path it opens. Never left unsaid: a path written wrong would be an empty database.
 public enum SQLiteFile: Hashable, Sendable {
