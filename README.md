@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "git@github.com:newlix/OneDB.git", exact: "0.10.0")   // product "OneDB"
+.package(url: "git@github.com:newlix/OneDB.git", exact: "0.11.0")   // product "OneDB"
 
 import OneDB
 
@@ -177,7 +177,8 @@ At run time, before SQLite runs anything, a call is refused when
 - `value` or `values` is given a statement of more than one column;
 - the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values interpolated and
   no others;
-- `insert` is given an INSERT into a WITHOUT ROWID table, which has no rowid to return;
+- `insert` is given an INSERT into a WITHOUT ROWID table, a view or a virtual table (an FTS5 index), whose rowid
+  SQLite does not give back: `execute` runs it, and `SELECT last_insert_rowid()` reads the rowid it made;
 - its text holds a NUL, an interpolated `Double` is NaN, or an interpolated `Date` lies outside the years 1601 to
   9999.
 

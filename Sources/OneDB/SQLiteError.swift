@@ -149,9 +149,9 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .nothingInserted(let sql):
       "\(quoted(sql)) inserted no row, so tx.insert has no id to return: where inserting none is expected (OR IGNORE, ON CONFLICT DO NOTHING, INSERT … SELECT), end the statement with RETURNING and read it with tx.row, which gives nil"
     case .notAnInsert(let sql):
-      "tx.insert runs a statement that begins with INSERT or REPLACE and has no RETURNING of its own, which \(quoted(sql)) is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
+      "tx.insert runs an INSERT or a REPLACE with no RETURNING of its own, which \(quoted(sql)) is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
     case .insertWithoutRowid(let sql):
-      "\(quoted(sql)) inserts into a WITHOUT ROWID table, which has no rowid for tx.insert to return: end the INSERT with a RETURNING of its key and read it with tx.row"
+      "\(quoted(sql)) inserts into a WITHOUT ROWID table, a view or a virtual table, whose rowid SQLite does not give back to tx.insert: end the INSERT with a RETURNING of the table's key and read it with tx.row, or run it with tx.execute and read SELECT last_insert_rowid()"
     case .noSuchColumn(let column, let sql, let columns):
       "no column \(quoted(column)) in the rows of \(quoted(sql)); its columns are \(columns.map(quoted).joined(separator: ", ")): "
         + (columns.contains { $0.hasPrefix(SQL.parameterPrefix) }

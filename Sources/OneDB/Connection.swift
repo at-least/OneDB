@@ -19,9 +19,21 @@ enum Verdict: Equatable {
   case deny(ParseRefusal?)
 }
 
+/// A caller's statement as SQLite parsed it.
+private struct Parsed {
+  let statement: Statement
+  let makesSchema: Bool
+  let firstWrite: (action: Int32, table: String)?
+  /// The bytes of the text up to the end of its statement, its `;` included.
+  let length: Int
+}
+
 private struct ParseReport {
   var refusal: ParseRefusal?
   var makesSchema = false
+  /// The first INSERT, UPDATE or DELETE authorized, with its table: the statement's own, which SQLite authorizes before
+  /// a trigger's.
+  var firstWrite: (action: Int32, table: String)?
 
   mutating func note(_ verdict: Verdict) {
     switch verdict {
@@ -96,6 +108,10 @@ private let authorize:
       schema: unsafe isPragma ? schema.map { unsafe String(cString: $0) } : nil,
       mode: authorizer.mode)
     authorizer.report.note(verdict)
+    let writes = action == SQLITE_INSERT || action == SQLITE_UPDATE || action == SQLITE_DELETE
+    if writes, authorizer.report.firstWrite == nil {
+      authorizer.report.firstWrite = unsafe (action, name.map { unsafe String(cString: $0) } ?? "")
+    }
     if case .deny = verdict { return SQLITE_DENY }
     return SQLITE_OK
   }
@@ -314,7 +330,8 @@ final class ReadLimit: Sendable {
       kept[sql] = (found.statement, used, found.makesSchema)
       return (found.statement, found.makesSchema)
     }
-    let (made, makesSchema) = try makeStatement(sql, pieces: pieces)
+    let parsed = try makeStatement(sql, pieces: pieces)
+    let (made, makesSchema) = (parsed.statement, parsed.makesSchema)
     if kept.count >= Self.keptLimit, let oldest = kept.min(by: { $0.value.used < $1.value.used }) {
       unsafe oldest.value.statement.finalize()
       kept[oldest.key] = nil
@@ -324,10 +341,9 @@ final class ReadLimit: Sendable {
   }
 
   /// The caller finalizes the statement.
-  private func makeStatement(_ sql: String, pieces: [String]) throws(SQLiteError)
-    -> (statement: Statement, makesSchema: Bool)
-  {
-    let (made, makesSchema) = try prepare(sql, as: .body)
+  private func makeStatement(_ sql: String, pieces: [String]) throws(SQLiteError) -> Parsed {
+    let parsed = try prepare(sql, as: .body)
+    let made = parsed.statement
     do throws(SQLiteError) {
       if try writesAValuesParameterByHand(pieces, in: made, sql: sql) {
         throw .handParameter(sql: sql)
@@ -341,7 +357,48 @@ final class ReadLimit: Sendable {
       unsafe made.finalize()
       throw error
     }
-    return (made, makesSchema)
+    return parsed
+  }
+
+  private var insertions: [String: [String]] = [:]
+
+  /// The pieces `insert` runs for a statement it was given: a RETURNING of the rowid where the statement ends, its `;`
+  /// left out. That it is an INSERT and where it ends SQLite says, so a comment or a WITH before it changes nothing.
+  func insertion(of sql: String, pieces: [String]) throws(SQLiteError) -> [String] {
+    if let found = insertions[sql] { return found }
+    let parsed = try makeStatement(sql, pieces: pieces)
+    defer { unsafe parsed.statement.finalize() }
+    guard let write = parsed.firstWrite, write.action == SQLITE_INSERT,
+      parsed.statement.columnCount == 0
+    else { throw .notAnInsert(sql: sql) }
+    // the RETURNING of an FTS5 table gives -1 for a rowid SQLite chose
+    let table = write.table.replacingOccurrences(of: "'", with: "''")
+    let virtual = try answerOfOwn(
+      "SELECT count(*) FROM sqlite_schema WHERE \"name\" = '\(table)' AND \"sql\" LIKE 'CREATE VIRTUAL TABLE%'"
+    )
+    guard virtual == ["0"] else { throw .insertWithoutRowid(sql: sql) }
+    let utf8 = Array(sql.utf8)
+    let end =
+      parsed.length > 0 && utf8[parsed.length - 1] == UInt8(ascii: ";")
+      ? parsed.length - 1 : parsed.length
+    // what follows a value is the last piece's, and a `;` follows every value of the one statement
+    let last = Array(pieces[pieces.count - 1].utf8)
+    let kept = end - (utf8.count - last.count)
+    precondition(kept >= 0, "the statement of \(sql) ends before its last value")
+    var made = pieces
+    made[made.count - 1] = String(decoding: last.prefix(kept), as: UTF8.self) + SQL.returningRowid
+    // the caller's statement prepared, so a refusal of this one is the RETURNING's: kept for the call
+    do throws(SQLiteError) {
+      _ = try statement(for: SQL.text(of: made), pieces: made)
+    } catch .failed(let failure) where failure.message == "no such column: rowid" {
+      throw .insertWithoutRowid(sql: sql)
+    } catch {
+      // a CREATE TABLE writes sqlite_schema first, and takes no RETURNING
+      throw .notAnInsert(sql: sql)
+    }
+    if insertions.count >= Self.keptLimit { insertions = [:] }
+    insertions[sql] = made
+    return made
   }
 
   /// A hand-written `?1`, or a value's own name written again, is that value's parameter: `made` hides both, so the
@@ -487,7 +544,8 @@ final class ReadLimit: Sendable {
       "SELECT \"table\", \"rowid\", \"parent\" FROM pragma_foreign_key_check ORDER BY \"table\", \"rowid\" LIMIT \(SQLiteForeignKeyViolation.listLimit)"
     do throws(SQLiteError) {
       return try rows(
-        sql, binding: [], pieces: [sql], readOnly: false, atMostOne: false, oneColumn: false
+        sql, binding: [], pieces: [sql], readOnly: false, atMostOne: false,
+        oneColumn: false
       ).map {
         row throws(SQLiteError) in
         SQLiteForeignKeyViolation(
@@ -520,7 +578,8 @@ final class ReadLimit: Sendable {
     if makesSchema {
       let temporary = "SELECT 1 AS \"made\" FROM sqlite_temp_schema LIMIT 1"
       let found = try rows(
-        temporary, binding: [], pieces: [temporary], readOnly: false, atMostOne: false,
+        temporary, binding: [], pieces: [temporary], readOnly: false,
+        atMostOne: false,
         oneColumn: true)
       if !found.isEmpty { return .madeTemporary }
     }
@@ -530,13 +589,16 @@ final class ReadLimit: Sendable {
       sqlite3_total_changes64(handle) == before ? 0 : Int(sqlite3_changes64(handle)))
   }
 
+  /// `named`: the statement its errors name, `insert`'s caller's where `sql` has the RETURNING it added.
   func rows(
     _ sql: String, binding binds: [(any SQLiteConvertible)?], pieces: [String],
+    named: String? = nil,
     readOnly: Bool,
     atMostOne: Bool,
     oneColumn: Bool
   ) throws(SQLiteError) -> [SQLiteRow] {
     let statement = try statement(for: sql, pieces: pieces).statement
+    let sql = named ?? sql
     defer { statement.rest() }
     // SQLite calls the EXPLAIN of a write a write, though it runs nothing of it
     if readOnly && statement.writes && !statement.isExplain {
@@ -575,11 +637,9 @@ final class ReadLimit: Sendable {
     }
   }
 
-  private func prepare(_ sql: String, as mode: ParseMode) throws(SQLiteError)
-    -> (statement: Statement, makesSchema: Bool)
-  {
+  private func prepare(_ sql: String, as mode: ParseMode) throws(SQLiteError) -> Parsed {
     guard !sql.utf8.contains(0) else { throw .nulInSQL(sql: sql) }
-    let prepared: Result<(statement: Statement, makesSchema: Bool), SQLiteError> =
+    let prepared: Result<Parsed, SQLiteError> =
       sql.withCString { text in
         let (code, made, end, report) = unsafe parse(text, as: mode)
         guard code == SQLITE_OK else {
@@ -590,7 +650,8 @@ final class ReadLimit: Sendable {
           }
         }
         guard let statement = made else { return .failure(.noStatement(sql: sql)) }
-        // `end` points into `text`, whose last byte is the NUL that ends it
+        // `end` points into `text`, whose last byte is the NUL that ends it: past the statement's `;`, else at the NUL
+        let length = unsafe end.map { unsafe $0 - text } ?? sql.utf8.count
         if let end = unsafe end, unsafe end.pointee != 0 {
           let (code, second, _, _) = unsafe parse(end, as: .tail)
           if code != SQLITE_OK || second != nil {
@@ -599,7 +660,10 @@ final class ReadLimit: Sendable {
             return .failure(.severalStatements(sql: sql))
           }
         }
-        return .success((statement, report.makesSchema))
+        return .success(
+          Parsed(
+            statement: statement, makesSchema: report.makesSchema, firstWrite: report.firstWrite,
+            length: length))
       }
     return try prepared.get()
   }

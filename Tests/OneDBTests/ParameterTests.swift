@@ -171,11 +171,27 @@ import Testing
     ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" + ", ""],
     ["SELECT \"x\" FROM \"t\" WHERE \"x\" IS NOT DISTINCT FROM \"BY\" BY ", ""],
     ["SELECT \"x\" FROM \"t\" ORDER ", ""],
+    ["SELECT \"x\" FROM \"t\" ORDER BY \"x\" -- by name, then\n, ", ""],
   ])
   func aValueThatOrdersSomethingOrStandsElsewhereIsNotNamed(_ pieces: [String]) {
     let got = SQL.orderingValueNumber(in: pieces)
     #expect(
       got == nil,
       "the value that orders nothing in \(pieces) is \(String(describing: got)), want none")
+  }
+
+  @Test(arguments: [
+    ["SELECT \"x\" FROM \"t\" ORDER BY ", " -- the newest first"],
+    ["SELECT \"x\" FROM \"t\" ORDER BY ", " /* the newest first */"],
+    ["SELECT \"x\" FROM \"t\" ORDER BY (", ")"],
+    ["SELECT \"x\" FROM \"t\" ORDER BY -- by its name\n", ""],
+    ["SELECT \"x\" FROM \"t\" WHERE \"x\" != '--' ORDER BY ", ""],
+  ])
+  func aValueThatIsTheWholeFirstTermOfAnOrderingIsNamedBeforeACommentOrInParentheses(
+    _ pieces: [String]
+  ) {
+    let got = SQL.orderingValueNumber(in: pieces)
+    #expect(
+      got == 1, "the value that orders nothing in \(pieces) is \(String(describing: got)), want 1")
   }
 }

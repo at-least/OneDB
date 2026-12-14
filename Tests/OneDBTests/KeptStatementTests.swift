@@ -62,7 +62,8 @@ import Testing
       let all = "SELECT * FROM \"t\""
       func columns() throws -> [String]? {
         try connection.rows(
-          all, binding: [], pieces: [all], readOnly: true, atMostOne: false, oneColumn: false
+          all, binding: [], pieces: [all], readOnly: true, atMostOne: false,
+          oneColumn: false
         ).first?.columns.names
       }
       #expect(try columns() == ["x"])

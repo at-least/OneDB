@@ -64,11 +64,11 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .notAnInsert(sql: "S"),
-    "tx.insert runs a statement that begins with INSERT or REPLACE and has no RETURNING of its own, which `S` is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
+    "tx.insert runs an INSERT or a REPLACE with no RETURNING of its own, which `S` is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
   ),
   (
     .insertWithoutRowid(sql: "S"),
-    "`S` inserts into a WITHOUT ROWID table, which has no rowid for tx.insert to return: end the INSERT with a RETURNING of its key and read it with tx.row"
+    "`S` inserts into a WITHOUT ROWID table, a view or a virtual table, whose rowid SQLite does not give back to tx.insert: end the INSERT with a RETURNING of the table's key and read it with tx.row, or run it with tx.execute and read SELECT last_insert_rowid()"
   ),
   (
     .noSuchColumn(column: "c", sql: "S", columns: ["a", "b"]),

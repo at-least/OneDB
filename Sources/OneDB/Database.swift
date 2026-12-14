@@ -252,12 +252,13 @@ public class SQLiteReadTx {
   )
   public func values<T>(_ sql: SQL) throws(SQLiteError) -> T { fatalError("unavailable") }
 
-  fileprivate func rows(_ sql: SQL, atMostOne: Bool, oneColumn: Bool) throws(SQLiteError)
-    -> [SQLiteRow]
+  fileprivate func rows(_ sql: SQL, named: String? = nil, atMostOne: Bool, oneColumn: Bool)
+    throws(SQLiteError) -> [SQLiteRow]
   {
     try connection(for: sql.text).rows(
-      sql.text, binding: sql.binds, pieces: sql.pieces, readOnly: isReadOnly, atMostOne: atMostOne,
-      oneColumn: oneColumn)
+      sql.text, binding: sql.binds, pieces: sql.pieces, named: named ?? sql.text,
+      readOnly: isReadOnly,
+      atMostOne: atMostOne, oneColumn: oneColumn)
   }
 
   private func one<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> T? {
@@ -346,16 +347,13 @@ public final class SQLiteWriteTx: SQLiteReadTx {
   /// The id of the one row inserted, read with an added `RETURNING rowid`: the statement's own, never a trigger's.
   @discardableResult
   public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 {
-    let opening = sql.pieces[0].drop(while: \.isWhitespace).prefix { $0.isLetter }.uppercased()
-    guard opening == "INSERT" || opening == "REPLACE" else { throw .notAnInsert(sql: sql.text) }
-    // on a new line: the statement may end in a `--` comment
-    let returning: SQL = "\(sql: sql)\(sql: SQL(trusted: SQL.returningRowid))"
+    let pieces = try connection(for: sql.text).insertion(of: sql.text, pieces: sql.pieces)
+    let returning = SQL(pieces: pieces, binds: sql.binds)
     let inserted: [SQLiteRow]
     do throws(SQLiteError) {
-      inserted = try rows(returning, atMostOne: true, oneColumn: true)
-    } catch .failed(let failure) where failure.message.hasPrefix("near \"RETURNING\"") {
-      throw .notAnInsert(sql: sql.text)
+      inserted = try rows(returning, named: sql.text, atMostOne: true, oneColumn: true)
     } catch .failed(let failure) where failure.message == "no such column: rowid" {
+      // the table was made WITHOUT ROWID since the statement was first given
       throw .insertWithoutRowid(sql: sql.text)
     }
     guard let row = inserted.first else { throw .nothingInserted(sql: sql.text) }

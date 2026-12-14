@@ -61,6 +61,13 @@ extension StatementTests {
         #expect(
           refused?.description.hasSuffix(
             "run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING") == true)
+        // its first write is the UPDATE's, though its trigger inserts
+        try tx.execute("CREATE TABLE \"log\" (\"x\" INTEGER)")
+        try tx.execute(
+          "CREATE TRIGGER \"logged\" AFTER UPDATE ON \"t\" BEGIN INSERT INTO \"log\" VALUES (new.\"x\"); END"
+        )
+        let logged: SQL = "UPDATE \"t\" SET \"x\" = \(13) WHERE \"x\" = \(14)"
+        #expect(throws: SQLiteError.notAnInsert(sql: logged.text)) { try tx.insert(logged) }
         let own: SQL = "INSERT INTO \"t\" (\"x\") VALUES (12) RETURNING \"x\""
         #expect(throws: SQLiteError.notAnInsert(sql: own.text)) { try tx.insert(own) }
         let found: [Int64] = try tx.values("SELECT \"x\" FROM \"t\"")
@@ -443,6 +450,157 @@ extension TransactionTests {
       }
       #expect(deleted == [])
       #expect(try await count(db) == 1)
+    }
+  }
+}
+
+extension StatementTests {
+  @Test(arguments: [
+    "INSERT INTO \"keyed\" (\"k\") VALUES (7);", "INSERT INTO \"keyed\" (\"k\") VALUES (7);\n",
+  ])
+  func insertTakesAStatementEndingInASemicolonAsExecuteDoes(_ statement: String) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let id = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"keyed\" (\"k\" INTEGER PRIMARY KEY) STRICT")
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1);")
+        return try tx.insert(SQL(trusted: statement))
+      }
+      #expect(id == 7, "the id tx.insert returned for `\(statement)`")
+    }
+  }
+
+  @Test(arguments: [
+    "-- the first key\nINSERT INTO \"keyed\" (\"k\") VALUES (7)",
+    "/* the first key */ INSERT INTO \"keyed\" (\"k\") VALUES (7)",
+  ])
+  func insertTakesAnInsertThatOpensWithACommentAsSQLiteDoes(_ statement: String) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let id = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"keyed\" (\"k\" INTEGER PRIMARY KEY) STRICT")
+        return try tx.insert(SQL(trusted: statement))
+      }
+      #expect(id == 7, "the id tx.insert returned for `\(statement)`")
+    }
+  }
+
+  @Test func insertTakesAnInsertThatAWithOpens() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let id = try await db.write { tx in
+        try tx.execute("CREATE TABLE \"keyed\" (\"k\" INTEGER PRIMARY KEY) STRICT")
+        return try tx.insert(
+          "WITH \"seven\" (\"k\") AS (SELECT \(7)) INSERT INTO \"keyed\" (\"k\") SELECT \"k\" FROM \"seven\""
+        )
+      }
+      #expect(id == 7)
+    }
+  }
+
+  @Test func insertRefusesWhatWritesTheSchemaFirst() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        for made: SQL in [
+          "CREATE TABLE \"z\" (\"a\")", "CREATE TABLE \"y\" AS SELECT \"x\" FROM \"t\"",
+          "CREATE INDEX \"t_x\" ON \"t\" (\"x\")",
+        ] {
+          #expect(throws: SQLiteError.notAnInsert(sql: made.text)) { try tx.insert(made) }
+        }
+      }
+    }
+  }
+
+  @Test func insertRefusesATableWhoseRowidSQLiteDoesNotGiveBack() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE VIRTUAL TABLE \"found\" USING fts5(\"words\")")
+        let searched: SQL = "INSERT INTO \"found\" (\"words\") VALUES (\("a b"))"
+        #expect(throws: SQLiteError.insertWithoutRowid(sql: searched.text)) {
+          try tx.insert(searched)
+        }
+        try tx.execute("CREATE VIEW \"shown\" AS SELECT \"x\" FROM \"t\"")
+        try tx.execute(
+          "CREATE TRIGGER \"shows\" INSTEAD OF INSERT ON \"shown\" BEGIN INSERT INTO \"t\" VALUES (new.\"x\"); END"
+        )
+        let viewed: SQL = "INSERT INTO \"shown\" (\"x\") VALUES (\(1))"
+        #expect(throws: SQLiteError.insertWithoutRowid(sql: viewed.text)) { try tx.insert(viewed) }
+        let rows: Int64? = try tx.value("SELECT count(*) FROM \"t\"")
+        #expect(rows == 0)
+      }
+    }
+  }
+
+  @Test func insertTellsAnUnfinishedInsertFromOneThatIsNoInsert() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let unfinished: SQL = "INSERT INTO \"t\" (\"x\") SELECT \(1) WHERE"
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.insert(unfinished) }
+      }
+      guard case .failed(let failure) = refused else {
+        Issue.record(
+          "an unfinished INSERT given to tx.insert threw \(String(describing: refused)), want SQLite's syntax error"
+        )
+        return
+      }
+      #expect(failure.sql == unfinished.text)
+    }
+  }
+
+  @Test func insertTellsAMissingRowidOfItsSelectFromATableWithoutRowid() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in
+          try tx.execute(
+            "CREATE TABLE \"coded\" (\"code\" TEXT PRIMARY KEY) STRICT, WITHOUT ROWID")
+          return try tx.insert("INSERT INTO \"t\" (\"x\") SELECT rowid FROM \"coded\"")
+        }
+      }
+      guard case .failed(let failure) = refused else {
+        Issue.record(
+          "an INSERT into a table with a rowid whose SELECT names a missing column threw \(String(describing: refused)), want SQLite's no such column"
+        )
+        return
+      }
+      #expect(failure.message == "no such column: rowid")
+    }
+  }
+
+  @Test func anErrorOfInsertNamesTheStatementTheCallerWrote() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let null: Int64? = nil
+      let sql: SQL = "INSERT INTO \"t\" (\"x\") VALUES (\(null))"
+      let refused = await #expect(throws: SQLiteError.self) {
+        try await db.write { tx in try tx.insert(sql) }
+      }
+      guard case .constraint(let failure) = refused else {
+        Issue.record("a NULL into a NOT NULL column threw \(String(describing: refused))")
+        return
+      }
+      #expect(
+        failure.sql == sql.text,
+        "the error names `\(failure.sql)`, want the caller's own `\(sql.text)`")
+      let two: SQL = "INSERT INTO \"t\" (\"x\") VALUES (\(1)), (\(2))"
+      await #expect(throws: SQLiteError.severalRows(sql: two.text)) {
+        try await db.write { tx in try tx.insert(two) }
+      }
+    }
+  }
+
+  @Test(arguments: [" -- the newest first", " /* the newest first */", "\n-- by name"])
+  func aValueThatOrdersNothingIsRefusedWhenACommentFollowsIt(_ following: String) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let column = "x"
+      let sql: SQL = "SELECT \"x\" FROM \"t\" ORDER BY \(column)\(sql: SQL(trusted: following))"
+      await #expect(throws: SQLiteError.valueOrdersNothing(sql: sql.text, valueNumber: 1)) {
+        try await db.read { tx in try tx.rows(sql) }
+      }
     }
   }
 }

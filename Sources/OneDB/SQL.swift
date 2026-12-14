@@ -7,12 +7,16 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
   let binds: [(any SQLiteConvertible)?]
   let pieces: [String]
 
-  private init(pieces: [String], binds: [(any SQLiteConvertible)?]) {
+  init(pieces: [String], binds: [(any SQLiteConvertible)?]) {
     precondition(
       pieces.count == binds.count + 1, "a statement has one piece more than it has values")
     self.pieces = pieces
     self.binds = binds
-    // numbered here, once the whole statement is known: a part brought in by \(sql:) has no numbers of its own
+    text = Self.text(of: pieces)
+  }
+
+  /// Numbered here, once the whole statement is known: a part brought in by \(sql:) has no numbers of its own.
+  static func text(of pieces: [String]) -> String {
     var text = pieces[0]
     for (n, piece) in pieces.dropFirst().enumerated() {
       // a digit, a letter (to SQLite every character past ASCII is one), `$`, `::` or `(` next would be read as
@@ -23,20 +27,33 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
       }
       text += SQL.parameter(n + 1) + (joins == true ? " " : "") + piece
     }
-    self.text = text
+    return text
   }
 
   static let parameterPrefix = ":value"
   static func parameter(_ number: Int) -> String { "\(parameterPrefix)\(number)" }
   static let listOpening = "SELECT \"value\" FROM json_each("
 
+  /// A value is a whole term in parentheses too, and a comment beside it is nothing.
   static func orderingValueNumber(in pieces: [String]) -> Int? {
     pieces.indices.dropLast().first { i in
-      let before = pieces[i].split(whereSeparator: \.isWhitespace).suffix(2).map { $0.uppercased() }
+      var opening = withoutComments(pieces[i])[...]
+      var parentheses = 0
+      while true {
+        opening = opening.dropLast(opening.reversed().prefix(while: \.isWhitespace).count)
+        guard opening.hasSuffix("(") else { break }
+        parentheses += 1
+        opening = opening.dropLast()
+      }
+      let before = opening.split(whereSeparator: \.isWhitespace).suffix(2).map { $0.uppercased() }
       guard before.count == 2, before[1] == "BY",
         ["ORDER", "GROUP", "PARTITION"].contains(where: before[0].hasSuffix)
       else { return false }
-      let after = pieces[i + 1].drop(while: \.isWhitespace)
+      var after = pastBlanksAndComments(Substring(pieces[i + 1]))
+      for _ in 0..<parentheses {
+        guard after.first == ")" else { return false }
+        after = pastBlanksAndComments(after.dropFirst())
+      }
       guard let next = after.first else { return true }
       if next == "," || next == ")" || next == ";" { return true }
       let word = after.prefix { $0.isLetter }.uppercased()
@@ -46,6 +63,45 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
         "EXCEPT", "INTERSECT",
       ].contains(word)
     }.map { $0 + 1 }
+  }
+
+  /// A piece begins outside quotes: a value never stands inside them.
+  private static func withoutComments(_ piece: String) -> String {
+    var out = ""
+    var rest = piece[...]
+    while let first = rest.first {
+      if rest.hasPrefix("--") {
+        rest = rest.drop { $0 != "\n" }
+      } else if rest.hasPrefix("/*") {
+        guard let end = rest.range(of: "*/") else { return out }
+        rest = rest[end.upperBound...]
+        out += " "
+      } else if let closing = ["'": "'", "\"": "\"", "`": "`", "[": "]"][first] {
+        let inside = rest.dropFirst()
+        let end = inside.firstIndex(of: Character(closing)) ?? inside.endIndex
+        out += rest[..<end] + closing
+        rest = end == inside.endIndex ? "" : inside[inside.index(after: end)...]
+      } else {
+        out.append(first)
+        rest = rest.dropFirst()
+      }
+    }
+    return out
+  }
+
+  private static func pastBlanksAndComments(_ text: Substring) -> Substring {
+    var rest = text.drop(while: \.isWhitespace)
+    while true {
+      if rest.hasPrefix("--") {
+        rest = rest.drop { $0 != "\n" }
+      } else if rest.hasPrefix("/*") {
+        guard let end = rest.range(of: "*/") else { return "" }
+        rest = rest[end.upperBound...]
+      } else {
+        return rest
+      }
+      rest = rest.drop(while: \.isWhitespace)
+    }
   }
 
   static let returningRowid = "\nRETURNING rowid AS \"rowid\""

@@ -53,7 +53,8 @@ import Testing
             let patienceEnds = ContinuousClock.now + .seconds(10)
             while ContinuousClock.now < patienceEnds {
               _ = try connection.rows(
-                counting, binding: [], pieces: [counting], readOnly: true, atMostOne: true,
+                counting, binding: [], pieces: [counting], readOnly: true,
+                atMostOne: true,
                 oneColumn: true)
             }
           }
@@ -74,7 +75,8 @@ import Testing
         "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < 1000000) SELECT count(*) AS \"n\" FROM \"c\""
       let counted: Int64 = try await interrupting(limit) {
         try connection.rows(
-          counting, binding: [], pieces: [counting], readOnly: true, atMostOne: true,
+          counting, binding: [], pieces: [counting], readOnly: true,
+          atMostOne: true,
           oneColumn: true)[0]["n"]
       }
       #expect(counted == 1_000_000)
