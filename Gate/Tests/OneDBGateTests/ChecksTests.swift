@@ -28,6 +28,8 @@ func tree(in folder: String) throws -> String {
     notice += "  \(file) SHA-256 \(digest.prefix { $0 != " " })\n"
   }
   try notice.write(toFile: "\(folder)/NOTICE", atomically: true, encoding: .utf8)
+  // the checks read the files git lists
+  try run(["git", "init", "-q"], in: folder)
   return folder
 }
 

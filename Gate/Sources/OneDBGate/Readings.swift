@@ -110,23 +110,3 @@ public func upstreamCheckFoundTheKnown(status: Int32, output: String) -> Bool {
       $0.contains("affecting this commit: ") && $0.contains("CVE-2023-7104")
     }
 }
-
-/// The tests swift-testing's output says started and does not say ended (passed, failed or skipped): in a run that hung,
-/// those that wait; in one that crashed, those running when it did.
-public func testsStartedAndNotEnded(_ output: String) -> [String] {
-  var started: [String] = []
-  var ended: Set<String> = []
-  for line in output.split(separator: "\n") {
-    guard let test = line.range(of: " Test ") else { continue }
-    let rest = line[test.upperBound...]
-    if let mark = rest.range(of: " started.", options: .backwards), mark.upperBound == rest.endIndex
-    {
-      started.append(String(rest[..<mark.lowerBound]))
-    } else if let mark = [" passed after ", " failed after ", " skipped"].lazy.compactMap({
-      rest.range(of: $0)
-    }).first {
-      ended.insert(String(rest[..<mark.lowerBound]))
-    }
-  }
-  return started.filter { !ended.contains($0) }
-}

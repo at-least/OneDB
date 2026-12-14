@@ -18,27 +18,6 @@ public struct Repository: Sendable {
     try String(contentsOfFile: path(relative), encoding: .utf8)
   }
 
-  /// The files under each folder given (or the file itself) whose name ends in `suffix`, as paths from the root,
-  /// sorted. A path given that does not exist is refused: a moved folder would
-  /// otherwise go unchecked.
-  func files(under folders: [String], endingIn suffix: String) throws -> [String] {
-    var found: [String] = []
-    for folder in folders {
-      guard FileManager.default.fileExists(atPath: path(folder)) else {
-        throw Refused("\(folder) does not exist: give the gate the path it moved to")
-      }
-      if folder.hasSuffix(suffix) {
-        found.append(folder)
-        continue
-      }
-      let walk = FileManager.default.enumerator(atPath: path(folder))
-      while let name = walk?.nextObject() as? String {
-        if name.hasSuffix(suffix) { found.append("\(folder)/\(name)") }
-      }
-    }
-    return found.sorted()
-  }
-
   /// Every Swift file of the repository's: none is generated.
   var swiftFiles: [String] {
     get throws {
@@ -46,14 +25,14 @@ public struct Repository: Sendable {
         under: [
           "Package.swift", "Sources", "Tests", "Gate/Package.swift", "Gate/Sources", "Gate/Tests",
         ],
-        endingIn: ".swift")
+        endingIn: ".swift", repository: root)
     }
   }
 
   /// The lines of the Swift files under `folders` that `holds` takes, refused with `fix` when there is one.
   func refuseLines(under folders: [String], holding holds: (Substring) -> Bool, fix: String) throws
   {
-    let found = try files(under: folders, endingIn: ".swift").flatMap {
+    let found = try files(under: folders, endingIn: ".swift", repository: root).flatMap {
       lines(of: try text($0), file: $0, holding: holds)
     }
     guard found.isEmpty else { throw Refused("\(found.joined(separator: "\n"))\n\(fix)") }
@@ -79,7 +58,7 @@ public struct Repository: Sendable {
   }
 
   public func refuseNamesThatDifferByCase() throws {
-    let modulemaps = try files(under: ["Sources"], endingIn: "module.modulemap")
+    let modulemaps = try files(under: ["Sources"], endingIn: "module.modulemap", repository: root)
     let names =
       namesBuilt(manifest: try text("Package.swift"))
       + (try modulemaps.flatMap { namesLinked(modulemap: try text($0)) })
@@ -111,16 +90,9 @@ public struct Repository: Sendable {
   /// OneDB's package and the gate's own.
   public func refuseTargetsOffStrict() throws {
     let off = try ["", "Gate"].flatMap { package in
-      let ran = try bounded(["swift", "package", "dump-package"], in: path(package), seconds: 120)
-      guard ran.end == .exited(0) else {
-        throw Refused(
-          "\(ran.output)\n\(ran.errors)\nswift package dump-package in \(package.isEmpty ? "." : package) "
-            + "\(ran.end.map { "ended with \($0)" } ?? "ran past its bound of 120s"): mend its manifest"
-        )
-      }
-      return try targetsOffStrict(dump: ran.output).map {
-        "\(package.isEmpty ? "." : package): \($0)"
-      }
+      let dump = try answer(
+        ["swift", "package", "dump-package"], in: path(package), stoppingAfter: 120)
+      return try targetsOffStrict(dump: dump).map { "\(package.isEmpty ? "." : package): \($0)" }
     }
     guard off.isEmpty else {
       throw Refused(
@@ -159,59 +131,25 @@ public struct Repository: Sendable {
 
   /// Bounded, as SwiftPM waits without end for another process that holds the build folder's lock.
   public func build() throws {
-    let ran = try bounded(["swift", "build", "--build-tests"], in: root, seconds: 900)
-    guard ran.end == .exited(0) else {
-      let printed = why(ran.output + ran.errors)
-      throw Refused(
-        "\(printed)\nswift build --build-tests "
-          + "\(ran.end.map { "ended with \($0)" } ?? "ran past its bound of 900s"): mend the build's errors above"
-      )
-    }
+    try passing(
+      ["swift", "build", "--build-tests"], in: root, stoppingAfter: 900,
+      fix: "mend the build's errors above")
   }
 
   /// `swift test`, already built: each test target's tests, as `swift test list` counts them, ran and passed. Bounded,
-  /// as a thread blocked for good is ended by no time limit of a test's own; a run that hangs or crashes names the
-  /// tests it started and did not end.
+  /// as a thread blocked for good is ended by no time limit of a test's own.
   public func runTests() throws -> [String: Int] {
-    let counts = try swiftTests(package: root)
-    let ran = try bounded(["swift", "test", "--skip-build"], in: root, seconds: 300)
-    let printed = ran.output + ran.errors
-    let unended = testsStartedAndNotEnded(printed)
-    let named =
-      unended.isEmpty ? "" : "\nthe tests started and not ended: \(unended.joined(separator: ", "))"
-    guard let end = ran.end else {
-      let last = printed.split(separator: "\n", omittingEmptySubsequences: false).suffix(30)
-      throw Refused(
-        "\(last.joined(separator: "\n"))\nswift test ran past its bound of 300s\(named): a test that waits does "
-          + "so through TestSupport (waitFor, until, offPool, Latch), bounded by patience")
-    }
+    let counts = try swiftTests(package: root, stoppingAfter: 300)
+    let (end, output) = try attempt(
+      ["swift", "test", "--skip-build"], in: root, stoppingAfter: 300)
     do {
-      try refuseSwiftTestsOtherThan(counts, end: end, output: printed)
-    } catch let refused as Refused where !unended.isEmpty {
-      throw Refused("\(refused)\(named)")
+      try refuseSwiftTestsOtherThan(counts, end: end, output: output)
+    } catch let refused as Refused where end == .stopped(after: 300) {
+      throw Refused(
+        "\(refused)\na test that waits does so through TestSupport (waitFor, until, offPool, Latch), bounded by "
+          + "patience")
     }
     return counts
-  }
-
-  /// What the program printed and its errors, apart, and how it ended: nil when it ran past `seconds`, and the gate
-  /// ended it with its group.
-  func bounded(_ words: [String], in folder: String, seconds: Int) throws -> (
-    end: End?, output: String, errors: String
-  ) {
-    try inFolder { scratch in
-      let output = "\(scratch)/output"
-      let errors = "\(scratch)/errors"
-      let waited = try Running(words, in: folder, output: output, errors: errors).wait(
-        upTo: Double(seconds))
-      let end: End?
-      switch consume waited {
-      case .ended(let ended): end = ended
-      case .running(let running):
-        endWithItsGroup(running)
-        end = nil
-      }
-      return (end, try printed(output), try printed(errors))
-    }
   }
 
   public func upstreamCheckFindsAKnownVulnerability() throws {
@@ -230,12 +168,3 @@ public struct Repository: Sendable {
       String.init)
   }
 }
-
-/// A file a program wrote, or nothing when it wrote none.
-private func printed(_ file: String) throws -> String {
-  FileManager.default.fileExists(atPath: file)
-    ? try String(contentsOfFile: file, encoding: .utf8) : ""
-}
-
-/// A running program given up: its deinit ends it with every process of its group, and waits for it.
-private func endWithItsGroup(_ running: consuming Running) {}

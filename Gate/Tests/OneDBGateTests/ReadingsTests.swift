@@ -78,17 +78,3 @@ private let strict = #"""
   #expect(!upstreamCheckFoundTheKnown(status: 2, output: found))
   #expect(!upstreamCheckFoundTheKnown(status: 1, output: "  newer upstream: 3.55.0\n"))
 }
-
-@Test func theTestsStartedAndNotEndedAreNamed() {
-  let output = """
-    ◇ Suite OrderTests started.
-    ◇ Test hangs() started.
-    ◇ Test passes() started.
-    ◇ Test fails(when:) started.
-    ◇ Test `a raw name` started.
-    ✔ Test passes() passed after 0.001 seconds.
-    ✘ Test fails(when:) failed after 0.002 seconds with 1 issue.
-    ✘ Test fails(when:) recorded an issue at X.swift:3:5: Expectation failed
-    """
-  #expect(testsStartedAndNotEnded(output) == ["hangs()", "`a raw name`"])
-}
