@@ -1,6 +1,8 @@
 # OneDB
 
-- The gate is `scripts/gate.sh`: run it once for each stack of finished commits, before main moves to it. Built and gated on lab (x86_64).
+- The gate is `make test`, Gate's `gate` on OneGate: before each stage's commit it runs every check and the test steps
+  whose `reads` hold a change; `make test all=1` runs every step and records the tree's pass, before main moves to a
+  stack of commits and before a tag. Built and gated on lab (x86_64).
 - Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h, Sources/sqlite3/shell.c, NOTICE's first section
   and Tests/OneDBTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never edit them by hand.
 - A new way for a caller to get the API wrong gets its refusal before it ships: a planted file in CompileTests when
@@ -17,4 +19,5 @@
 ## On macOS
 
 The mini's checkout is /Volumes/projects/OneDB: `ask-mini OneDB "<message>"` reaches its session. It runs
-the same gate (arm64), and builds for iOS: `xcodebuild -scheme OneDB -destination 'generic/platform=iOS' build`.
+the same gate, `make test all=1` (arm64), and builds for iOS:
+`xcodebuild -scheme OneDB -destination 'generic/platform=iOS' build`.
