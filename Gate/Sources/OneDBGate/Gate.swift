@@ -12,7 +12,7 @@ extension Repository {
         {
           steps.say("\(counts.values.reduce(0, +)) tests ran and passed")
         }
-        // the script's own test; what OSV answers changes with no file changing, which make test all=1 meets
+        // the script's own test; what OSV answers changes with no file changing, which gate test --all meets
         try steps.step("upstream", reads: ["scripts/upstream-check.sh"]) {
           try upstreamCheckFindsAKnownVulnerability()
         }

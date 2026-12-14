@@ -200,7 +200,7 @@ came from and their hashes.
 
 `scripts/update-sqlite.sh` takes the release sqlite.org's download page offers, checks the zip's SHA3-256 against the
 one the page prints, and rewrites the source files, NOTICE and the version the tests pin. Then run
-`make test`: the tests say what the new release changed (its version, its compile options).
+`gate test`: the tests say what the new release changed (its version, its compile options).
 
 `scripts/upstream-check.sh` says whether a newer SQLite is out and which vulnerabilities OSV knows for the release
 carried.

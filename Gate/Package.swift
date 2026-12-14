@@ -1,6 +1,5 @@
 // swift-tools-version: 6.2
-// The gate `make test` runs, and the rewrite `make format` makes. Its own package: an app that takes OneDB resolves
-// neither OneGate nor this.
+// The gate `gate test` runs. Its own package: an app that takes OneDB resolves neither OneGate nor this.
 import PackageDescription
 
 let strict: [SwiftSetting] = [

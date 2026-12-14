@@ -1,13 +1,13 @@
 import Foundation
 import OneGate
 
-/// The checkout the gate runs in, the folder make runs it from.
+/// The checkout the gate runs in, the folder gate runs it from.
 public struct Repository: Sendable {
   public let root: String
 
   public init(root: String) throws {
     guard FileManager.default.fileExists(atPath: "\(root)/Gate/Package.swift") else {
-      throw Refused("\(root) is not OneDB's checkout: run the gate from its root, by make")
+      throw Refused("\(root) is not OneDB's checkout: run gate test in its checkout")
     }
     self.root = root
   }
