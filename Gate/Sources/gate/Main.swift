@@ -6,8 +6,6 @@ import OneGate
 @main struct Gate {
   static func main() {
     let repository = exitOnError { try Repository(root: FileManager.default.currentDirectoryPath) }
-    gateMain(
-      test: TestCommand { _ in repository.parts },
-      commands: [Command("format") { _, _ in try repository.format() }])
+    gateMain(test: TestCommand { _ in repository.parts })
   }
 }

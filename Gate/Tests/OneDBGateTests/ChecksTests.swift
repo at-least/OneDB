@@ -43,7 +43,7 @@ private func append(_ line: String, to file: String) throws {
 @Test func theChecksRunInTheirOrder() throws {
   let names = try inFolder { folder in try Repository(root: tree(in: folder)).checks.map(\.name) }
   #expect(
-    names == ["format", "names", "boundary", "manifest", "settings", "vendored", "waits", "build"])
+    names == ["names", "boundary", "manifest", "vendored", "waits", "build"])
 }
 
 @Test func anAcceptanceTestThatNeedsAnInternalIsRefused() throws {

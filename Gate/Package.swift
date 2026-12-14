@@ -15,7 +15,7 @@ let package = Package(
   name: "onedb-gate",
   platforms: [.macOS(.v26)],
   dependencies: [
-    .package(url: "https://github.com/newlix/OneGate.git", exact: "0.10.2")
+    .package(url: "https://github.com/newlix/OneGate.git", exact: "0.11.0")
   ],
   targets: [
     .target(name: "OneDBGate", dependencies: ["OneGate"], swiftSettings: strict),

@@ -18,17 +18,6 @@ public struct Repository: Sendable {
     try String(contentsOfFile: path(relative), encoding: .utf8)
   }
 
-  /// Every Swift file of the repository's: none is generated.
-  var swiftFiles: [String] {
-    get throws {
-      try files(
-        under: [
-          "Package.swift", "Sources", "Tests", "Gate/Package.swift", "Gate/Sources", "Gate/Tests",
-        ],
-        endingIn: ".swift", repository: root)
-    }
-  }
-
   /// The lines of the Swift files under `folders` that `holds` takes, refused with `fix` when there is one.
   func refuseLines(under folders: [String], holding holds: (Substring) -> Bool, fix: String) throws
   {
@@ -41,20 +30,11 @@ public struct Repository: Sendable {
   /// The checks, in their order: each ends the gate when it fails.
   public var checks: [(name: String, work: @Sendable () throws -> Void)] {
     [
-      ("format", refuseLayoutOtherThanSwiftFormats), ("names", refuseNamesThatDifferByCase),
+      ("names", refuseNamesThatDifferByCase),
       ("boundary", refuseInternalsInAcceptanceTests), ("manifest", refuseOtherUnsafeFlags),
-      ("settings", refuseTargetsOffStrict), ("vendored", refuseVendoredFilesOtherThanNoted),
+      ("vendored", refuseVendoredFilesOtherThanNoted),
       ("waits", refuseUnboundedWaitsInTests), ("build", build),
     ]
-  }
-
-  public func refuseLayoutOtherThanSwiftFormats() throws {
-    try refuseFilesSwiftFormatWouldChange(swiftFiles.map(path), fix: "make format rewrites it")
-  }
-
-  /// Rewrites the layout of every Swift file.
-  public func format() throws {
-    try rewriteBySwiftFormat(swiftFiles.map(path))
   }
 
   public func refuseNamesThatDifferByCase() throws {
@@ -84,20 +64,6 @@ public struct Repository: Sendable {
         "\(found.joined(separator: "\n"))\nthe one unsafeFlags in Package.swift is \(allowedUnsafeFlags), which "
           + "SwiftPM and Xcode were seen to build in a package taken by version; no other was: state the setting "
           + "another way")
-    }
-  }
-
-  /// OneDB's package and the gate's own.
-  public func refuseTargetsOffStrict() throws {
-    let off = try ["", "Gate"].flatMap { package in
-      let dump = try answer(
-        ["swift", "package", "dump-package"], in: path(package), stoppingAfter: 120)
-      return try targetsOffStrict(dump: dump).map { "\(package.isEmpty ? "." : package): \($0)" }
-    }
-    guard off.isEmpty else {
-      throw Refused(
-        "\(off.joined(separator: "\n"))\ngive each swiftSettings: strict, with nothing beside it and its five "
-          + "checks whole")
     }
   }
 

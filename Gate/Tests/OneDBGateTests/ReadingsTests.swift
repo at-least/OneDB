@@ -41,36 +41,6 @@ import Testing
   #expect(notedSHA256(notice: notice, file: "sqlite3.h") == nil)
 }
 
-private func dump(_ settings: String) -> String {
-  #"""
-  {"targets": [{"name": "CSQLite", "settings": []},
-    {"name": "OneDB", "settings": [\#(settings)]}]}
-  """#
-}
-
-private let strict = #"""
-  {"tool": "swift", "kind": {"treatAllWarnings": {"_0": "error"}}},
-  {"tool": "swift", "kind": {"enableUpcomingFeature": {"_0": "ExistentialAny"}}},
-  {"tool": "swift", "kind": {"enableUpcomingFeature": {"_0": "MemberImportVisibility"}}},
-  {"tool": "swift", "kind": {"enableUpcomingFeature": {"_0": "InternalImportsByDefault"}}},
-  {"tool": "swift", "kind": {"strictMemorySafety": {}}}
-  """#
-
-@Test func targetsAreHeldToStrict() throws {
-  #expect(try targetsOffStrict(dump: dump(strict)).isEmpty)
-  let later =
-    #", {"tool": "swift", "kind": {"treatWarning": {"_0": "StrictMemorySafety", "_1": "warning"}}}"#
-  #expect(try targetsOffStrict(dump: dump(strict + later)).count == 1)
-  #expect(try targetsOffStrict(dump: dump("")) == ["target OneDB is built with []"])
-  let conditioned = strict.replacingOccurrences(
-    of: #""kind": {"strictMemorySafety": {}}"#,
-    with: #""kind": {"strictMemorySafety": {}}, "condition": {"config": "debug"}"#)
-  #expect(try targetsOffStrict(dump: dump(conditioned)).count == 1)
-  // a C setting is not Swift's
-  let c = #", {"tool": "c", "kind": {"define": {"_0": "X"}}}"#
-  #expect(try targetsOffStrict(dump: dump(strict + c)).isEmpty)
-}
-
 @Test func upstreamCheckIsReadByItsStatusAndCVE() {
   let found =
     "SQLite: checked 3.43.0\n  OSV knows, affecting this commit: CVE-2023-7104 CVE-2024-0232\n"

@@ -67,41 +67,6 @@ public func notedSHA256(notice: String, file name: String) -> String? {
   }
 }
 
-/// The Swift settings every target but those of C alone is built with, as `swift package dump-package` prints them:
-/// a later one can turn a check off again (.treatWarning("StrictMemorySafety", as: .warning)).
-let strictSettings = [
-  #"{"treatAllWarnings":{"_0":"error"}}"#, #"{"enableUpcomingFeature":{"_0":"ExistentialAny"}}"#,
-  #"{"enableUpcomingFeature":{"_0":"MemberImportVisibility"}}"#,
-  #"{"enableUpcomingFeature":{"_0":"InternalImportsByDefault"}}"#, #"{"strictMemorySafety":{}}"#,
-]
-
-/// The targets of C alone, built with no Swift setting.
-let targetsOfC: Set<String> = ["CSQLite", "sqlite3"]
-
-/// Each target of the package `dump` describes that is built with other Swift settings than `strict`'s, as why.
-public func targetsOffStrict(dump: String) throws -> [String] {
-  guard let package = try JSONSerialization.jsonObject(with: Data(dump.utf8)) as? [String: Any],
-    let targets = package["targets"] as? [[String: Any]]
-  else { throw Refused("swift package dump-package printed no targets: \(dump.prefix(200))") }
-  return try targets.compactMap { target in
-    let name = target["name"] as? String ?? "?"
-    guard !targetsOfC.contains(name) else { return nil }
-    let given = (target["settings"] as? [[String: Any]] ?? []).filter {
-      $0["tool"] as? String == "swift"
-    }
-    let kinds = try given.map { setting in
-      String(
-        decoding: try JSONSerialization.data(
-          withJSONObject: setting["kind"] ?? [:], options: [.sortedKeys, .withoutEscapingSlashes]),
-        as: UTF8.self)
-    }
-    guard kinds != strictSettings || given.contains(where: { $0["condition"] != nil }) else {
-      return nil
-    }
-    return "target \(name) is built with [\(kinds.joined(separator: ", "))]"
-  }
-}
-
 /// The upstream check's own test: asked of 3.43.0, a release OSV knows affected, it ends with 1 and names
 /// CVE-2023-7104 among what OSV knows.
 public func upstreamCheckFoundTheKnown(status: Int32, output: String) -> Bool {
