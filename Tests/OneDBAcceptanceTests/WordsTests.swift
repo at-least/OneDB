@@ -67,8 +67,20 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
     "tx.insert runs an INSERT or a REPLACE with no RETURNING of its own, which `S` is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
   ),
   (
-    .insertWithoutRowid(sql: "S"),
-    "`S` inserts into a WITHOUT ROWID table, a view or a virtual table, whose rowid SQLite does not give back to tx.insert: end the INSERT with a RETURNING of the table's key and read it with tx.row, or run it with tx.execute and read SELECT last_insert_rowid()"
+    .insertWithoutRowid(sql: "S", table: .withoutRowid),
+    "`S` inserts into a WITHOUT ROWID table, which has no rowid for tx.insert to give back: end the INSERT with a RETURNING of the table's key and read it with tx.row"
+  ),
+  (
+    .insertWithoutRowid(sql: "S", table: .view),
+    "`S` inserts into a view, whose INSTEAD OF trigger makes the row, and tx.insert gives back only a row its own statement made: insert into the table the view shows"
+  ),
+  (
+    .insertWithoutRowid(sql: "S", table: .virtual),
+    "`S` inserts into a virtual table, which gives tx.insert -1 for the rowid SQLite chose: run it with tx.execute and read SELECT last_insert_rowid()"
+  ),
+  (
+    .insertWithoutRowid(sql: "S", table: .rowidNamesTaken),
+    "`S` inserts into a table with columns named rowid, _rowid_ and oid, which hide its rowid from tx.insert's RETURNING: rename one of those columns"
   ),
   (
     .noSuchColumn(column: "c", sql: "S", columns: ["a", "b"]),
@@ -175,6 +187,57 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
         #expect(
           words
             == "SQLite failed (1): \(sqlitesWords), for `\(sql.text)`; the body of a trigger or a view takes no value: write an integer there as \\(literal:), any other in the SQL itself",
+          "a value interpolated there says: \(words)")
+      }
+    }
+  }
+
+  @Test func aValueInAnExpressionTheSchemaKeepsIsToldThatItTakesNone() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let prohibited =
+        "; an expression the schema keeps (a CHECK, a generated column, an index) takes no value: write an integer there as \\(literal:), any other in the SQL itself"
+      let inDefault =
+        "; if a value stands in that DEFAULT, which the schema keeps and which takes none, write an integer there as \\(literal:), any other in the SQL itself"
+      let refusals: [(SQL, String, String)] = [
+        (
+          "CREATE TABLE \"d\" (\"a\" INTEGER DEFAULT (\(1)))",
+          "default value of column [a] is not constant", inDefault
+        ),
+        (
+          "CREATE TABLE \"d\" (\"a\" INTEGER CHECK (\"a\" > \(1)))",
+          "parameters prohibited in CHECK constraints", prohibited
+        ),
+        (
+          "CREATE TABLE \"d\" (\"a\" INTEGER, \"b\" AS (\"a\" + \(1)))",
+          "parameters prohibited in generated columns", prohibited
+        ),
+        (
+          "CREATE INDEX \"i\" ON \"t\" (\"x\" + \(1))",
+          "parameters prohibited in index expressions",
+          prohibited
+        ),
+        (
+          "CREATE INDEX \"i\" ON \"t\" (\"x\") WHERE \"x\" > \(1)",
+          "parameters prohibited in partial index WHERE clauses", prohibited
+        ),
+        // SQLite's words do not say what in the DEFAULT is not constant, so the hint is an if
+        (
+          "CREATE TABLE \"d\" (\"a\" INTEGER, \"b\" INTEGER DEFAULT (\"a\" + 1), \"c\" INTEGER CHECK (\"c\" > \(1)))",
+          "default value of column [b] is not constant", inDefault
+        ),
+        (
+          "CREATE TABLE \"d\" (\"a\" INTEGER, \"b\" INTEGER DEFAULT (\"a\" + 1))",
+          "default value of column [b] is not constant", ""
+        ),
+      ]
+      for (sql, sqlitesWords, hint) in refusals {
+        let refused = await #expect(throws: SQLiteError.self) {
+          try await db.write { tx in try tx.execute(sql) }
+        }
+        let words = refused?.description ?? ""
+        #expect(
+          words == "SQLite failed (1): \(sqlitesWords), for `\(sql.text)`\(hint)",
           "a value interpolated there says: \(words)")
       }
     }

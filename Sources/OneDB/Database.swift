@@ -344,18 +344,12 @@ public final class SQLiteWriteTx: SQLiteReadTx {
     }
   }
 
-  /// The id of the one row inserted, read with an added `RETURNING rowid`: the statement's own, never a trigger's.
+  /// The id of the one row inserted, read with an added RETURNING of the rowid: the statement's own, never a trigger's.
   @discardableResult
   public func insert(_ sql: SQL) throws(SQLiteError) -> Int64 {
     let pieces = try connection(for: sql.text).insertion(of: sql.text, pieces: sql.pieces)
     let returning = SQL(pieces: pieces, binds: sql.binds)
-    let inserted: [SQLiteRow]
-    do throws(SQLiteError) {
-      inserted = try rows(returning, named: sql.text, atMostOne: true, oneColumn: true)
-    } catch .failed(let failure) where failure.message == "no such column: rowid" {
-      // the table was made WITHOUT ROWID since the statement was first given
-      throw .insertWithoutRowid(sql: sql.text)
-    }
+    let inserted = try rows(returning, named: sql.text, atMostOne: true, oneColumn: true)
     guard let row = inserted.first else { throw .nothingInserted(sql: sql.text) }
     return try row.only()
   }

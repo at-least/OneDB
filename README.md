@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "git@github.com:newlix/OneDB.git", exact: "0.11.0")   // product "OneDB"
+.package(url: "git@github.com:newlix/OneDB.git", exact: "0.12.0")   // product "OneDB"
 
 import OneDB
 
@@ -43,7 +43,7 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   which calls `close()` and removes the one file.
 - `write` is one `BEGIN IMMEDIATE … COMMIT`, rolled back when the body throws. Writes run one at a time, in the order
   called. Inside it: `execute` (returns the count of rows its statement changed), `insert` (returns the id of the
-  one row its INSERT made, read with a `RETURNING rowid` it adds; an INSERT that may insert none is run with `row`
+  one row its INSERT made, read with a RETURNING of the rowid it adds; an INSERT that may insert none is run with `row`
   and a RETURNING of its own, which gives nil), and everything a read has.
 - `read` is one snapshot, taken when the body starts: a read whose body asks nothing still waits for a reader and
   opens a transaction on the file. A read and a write never wait for each other: a read called while a write is under
@@ -177,8 +177,10 @@ At run time, before SQLite runs anything, a call is refused when
 - `value` or `values` is given a statement of more than one column;
 - the statement has a parameter written by hand (`?`, `?1`, `:name`): its parameters are the values interpolated and
   no others;
-- `insert` is given an INSERT into a WITHOUT ROWID table, a view or a virtual table (an FTS5 index), whose rowid
-  SQLite does not give back: `execute` runs it, and `SELECT last_insert_rowid()` reads the rowid it made;
+- `insert` is given an INSERT whose rowid SQLite does not give back, and the error's words name the way for each:
+  into a WITHOUT ROWID table (a RETURNING of its key, read with `row`), a view (insert into the table it shows), a
+  virtual table such as an FTS5 index (`execute`, then `SELECT last_insert_rowid()`), or a table with columns named
+  `rowid`, `_rowid_` and `oid` (rename one);
 - its text holds a NUL, an interpolated `Double` is NaN, or an interpolated `Date` lies outside the years 1601 to
   9999.
 

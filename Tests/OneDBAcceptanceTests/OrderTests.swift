@@ -187,7 +187,7 @@ extension TransactionTests {
       let words = refused?.description ?? ""
       #expect(
         words
-          == "SQLite is busy (5): database is locked, in vacuum(); another connection held the lock for the whole wait of ten seconds",
+          == "SQLite is busy (5): database is locked, in vacuum(); another connection held the lock for the whole wait of ten seconds: call again, or end that connection's transaction",
         "a vacuum that waited out the lock says: \(words)")
       await waiting.close()
       await holding.close()

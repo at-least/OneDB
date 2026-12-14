@@ -104,8 +104,6 @@ public struct SQL: Sendable, ExpressibleByStringInterpolation {
     }
   }
 
-  static let returningRowid = "\nRETURNING rowid AS \"rowid\""
-
   enum ParameterFault: Equatable {
     case valueNotAParameter(valueNumber: Int)
     case handParameter

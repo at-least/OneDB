@@ -55,6 +55,17 @@ public struct SQLiteForeignKeyViolation: Hashable, Sendable {
   static let listLimit = 100
 }
 
+/// Where an INSERT went whose rowid `insert` cannot give back.
+public enum SQLiteInsertTarget: Hashable, Sendable {
+  case withoutRowid
+  /// The row a view's trigger makes is not the statement's own.
+  case view
+  /// A virtual table's RETURNING gives -1 for a rowid SQLite chose.
+  case virtual
+  /// Columns named rowid, _rowid_ and oid, which hide the rowid from a RETURNING.
+  case rowidNamesTaken
+}
+
 /// A body's own errors pass through `read` and `write` as they are.
 public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, LocalizedError {
   case busy(SQLiteFailure)
@@ -75,7 +86,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
   case notOneColumn(sql: String, columns: [String])
   case nothingInserted(sql: String)
   case notAnInsert(sql: String)
-  case insertWithoutRowid(sql: String)
+  case insertWithoutRowid(sql: String, table: SQLiteInsertTarget)
   case notUTF8(column: String, sql: String)
   case noSuchColumn(column: String, sql: String, columns: [String])
   case ambiguousColumn(column: String, sql: String)
@@ -98,7 +109,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .busy(let failure):
       failure.step == .beginWrite
         ? "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock for the whole wait of ten seconds: call again, or end that connection's transaction"
-        : "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock for the whole wait of ten seconds"
+        : "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock for the whole wait of ten seconds: call again, or end that connection's transaction"
     case .constraint(let failure):
       failure.step == .commit
         ? "SQLite refused the commit of this write by a constraint (\(failure.extendedCode)): \(failure.message); a row is left referring to a row that is not there, and nothing was committed: insert the row referred to, or delete the row that refers, before the body returns"
@@ -111,6 +122,14 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         + (failure.message.hasSuffix("cannot use variables")
           || failure.message == "parameters are not allowed in views"
           ? "; the body of a trigger or a view takes no value: write an integer there as \\(literal:), any other in the SQL itself"
+          : "")
+        + (failure.message.hasPrefix("parameters prohibited in")
+          ? "; an expression the schema keeps (a CHECK, a generated column, an index) takes no value: write an integer there as \\(literal:), any other in the SQL itself"
+          : "")
+        // SQLite's words do not say what in the DEFAULT is not constant
+        + (failure.message.hasPrefix("default value of column")
+          && failure.sql.contains(SQL.parameterPrefix)
+          ? "; if a value stands in that DEFAULT, which the schema keeps and which takes none, write an integer there as \\(literal:), any other in the SQL itself"
           : "")
         + (failure.message.hasPrefix("near \"SELECT\"") && failure.sql.contains(SQL.listOpening)
           ? "; if a list stands there, write it inside parentheses, as in IN (\\(ids))" : "")
@@ -150,8 +169,17 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       "\(quoted(sql)) inserted no row, so tx.insert has no id to return: where inserting none is expected (OR IGNORE, ON CONFLICT DO NOTHING, INSERT … SELECT), end the statement with RETURNING and read it with tx.row, which gives nil"
     case .notAnInsert(let sql):
       "tx.insert runs an INSERT or a REPLACE with no RETURNING of its own, which \(quoted(sql)) is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
-    case .insertWithoutRowid(let sql):
-      "\(quoted(sql)) inserts into a WITHOUT ROWID table, a view or a virtual table, whose rowid SQLite does not give back to tx.insert: end the INSERT with a RETURNING of the table's key and read it with tx.row, or run it with tx.execute and read SELECT last_insert_rowid()"
+    case .insertWithoutRowid(let sql, let table):
+      switch table {
+      case .withoutRowid:
+        "\(quoted(sql)) inserts into a WITHOUT ROWID table, which has no rowid for tx.insert to give back: end the INSERT with a RETURNING of the table's key and read it with tx.row"
+      case .view:
+        "\(quoted(sql)) inserts into a view, whose INSTEAD OF trigger makes the row, and tx.insert gives back only a row its own statement made: insert into the table the view shows"
+      case .virtual:
+        "\(quoted(sql)) inserts into a virtual table, which gives tx.insert -1 for the rowid SQLite chose: run it with tx.execute and read SELECT last_insert_rowid()"
+      case .rowidNamesTaken:
+        "\(quoted(sql)) inserts into a table with columns named rowid, _rowid_ and oid, which hide its rowid from tx.insert's RETURNING: rename one of those columns"
+      }
     case .noSuchColumn(let column, let sql, let columns):
       "no column \(quoted(column)) in the rows of \(quoted(sql)); its columns are \(columns.map(quoted).joined(separator: ", ")): "
         + (columns.contains { $0.hasPrefix(SQL.parameterPrefix) }

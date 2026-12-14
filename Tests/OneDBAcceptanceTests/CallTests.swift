@@ -75,7 +75,9 @@ extension StatementTests {
         try tx.execute(
           "CREATE TABLE \"coded\" (\"code\" TEXT PRIMARY KEY) STRICT, WITHOUT ROWID")
         let keyed: SQL = "INSERT INTO \"coded\" (\"code\") VALUES ('zh')"
-        #expect(throws: SQLiteError.insertWithoutRowid(sql: keyed.text)) { try tx.insert(keyed) }
+        #expect(throws: SQLiteError.insertWithoutRowid(sql: keyed.text, table: .withoutRowid)) {
+          try tx.insert(keyed)
+        }
       }
     }
   }
@@ -518,7 +520,7 @@ extension StatementTests {
       try await db.write { tx in
         try tx.execute("CREATE VIRTUAL TABLE \"found\" USING fts5(\"words\")")
         let searched: SQL = "INSERT INTO \"found\" (\"words\") VALUES (\("a b"))"
-        #expect(throws: SQLiteError.insertWithoutRowid(sql: searched.text)) {
+        #expect(throws: SQLiteError.insertWithoutRowid(sql: searched.text, table: .virtual)) {
           try tx.insert(searched)
         }
         try tx.execute("CREATE VIEW \"shown\" AS SELECT \"x\" FROM \"t\"")
@@ -526,7 +528,9 @@ extension StatementTests {
           "CREATE TRIGGER \"shows\" INSTEAD OF INSERT ON \"shown\" BEGIN INSERT INTO \"t\" VALUES (new.\"x\"); END"
         )
         let viewed: SQL = "INSERT INTO \"shown\" (\"x\") VALUES (\(1))"
-        #expect(throws: SQLiteError.insertWithoutRowid(sql: viewed.text)) { try tx.insert(viewed) }
+        #expect(throws: SQLiteError.insertWithoutRowid(sql: viewed.text, table: .view)) {
+          try tx.insert(viewed)
+        }
         let rows: Int64? = try tx.value("SELECT count(*) FROM \"t\"")
         #expect(rows == 0)
       }
@@ -600,6 +604,125 @@ extension StatementTests {
       let sql: SQL = "SELECT \"x\" FROM \"t\" ORDER BY \(column)\(sql: SQL(trusted: following))"
       await #expect(throws: SQLiteError.valueOrdersNothing(sql: sql.text, valueNumber: 1)) {
         try await db.read { tx in try tx.rows(sql) }
+      }
+    }
+  }
+
+  @Test func insertRefusesATableMadeVirtualSinceItsTextWasFirstGiven() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      let sql: SQL = "INSERT INTO \"found\" (\"words\") VALUES (\("a b"))"
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"found\" (\"words\" TEXT) STRICT")
+        #expect(try tx.insert(sql) == 1)
+      }
+      await #expect(throws: SQLiteError.insertWithoutRowid(sql: sql.text, table: .virtual)) {
+        try await db.write { tx in
+          try tx.execute("DROP TABLE \"found\"")
+          try tx.execute("CREATE VIRTUAL TABLE \"found\" USING fts5(\"words\")")
+          return try tx.insert(sql)
+        }
+      }
+      let keyed: SQL = "INSERT INTO \"coded\" (\"code\") VALUES (\("zh"))"
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"coded\" (\"code\" TEXT) STRICT")
+        #expect(try tx.insert(keyed) == 1)
+      }
+      await #expect(throws: SQLiteError.insertWithoutRowid(sql: keyed.text, table: .withoutRowid)) {
+        try await db.write { tx in
+          try tx.execute("DROP TABLE \"coded\"")
+          try tx.execute("CREATE TABLE \"coded\" (\"code\" TEXT PRIMARY KEY) STRICT, WITHOUT ROWID")
+          return try tx.insert(keyed)
+        }
+      }
+    }
+  }
+
+  @Test func insertRefusesAValuesNameWrittenByHandAfterTheSameTextWithTheValue() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.insert("INSERT INTO \"t\" (\"x\") VALUES (\(1))")
+        let hand: SQL = "INSERT INTO \"t\" (\"x\") VALUES (:value1)"
+        #expect(throws: SQLiteError.handParameter(sql: hand.text)) { try tx.insert(hand) }
+      }
+    }
+  }
+
+  @Test func insertReturnsTheRowsIdWhereAColumnIsNamedRowid() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"mirrored\" (\"rowid\" INTEGER, \"name\" TEXT) STRICT")
+        try tx.execute("INSERT INTO \"mirrored\" VALUES (7, 'a')")
+        let id = try tx.insert(
+          "INSERT INTO \"mirrored\" (\"rowid\", \"name\") VALUES (\(42), 'b')")
+        let made: Int64? = try tx.value("SELECT _rowid_ FROM \"mirrored\" WHERE \"name\" = 'b'")
+        #expect(id == made, "insert returned the column named rowid, \(id), not the row's id")
+        try tx.execute(
+          "CREATE TABLE \"hidden\" (\"rowid\" INTEGER, \"_rowid_\" INTEGER, \"OID\" INTEGER) STRICT"
+        )
+        let hidden: SQL = "INSERT INTO \"hidden\" VALUES (1, 2, 3)"
+        #expect(throws: SQLiteError.insertWithoutRowid(sql: hidden.text, table: .rowidNamesTaken)) {
+          try tx.insert(hidden)
+        }
+      }
+    }
+  }
+
+  @Test func theWordsOfInsertWithoutRowidNameOnlyAFixThatGivesTheIdOfTheRowMade() async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"coded\" (\"code\" TEXT PRIMARY KEY) STRICT, WITHOUT ROWID")
+        try tx.execute("CREATE VIEW \"shown\" AS SELECT \"x\" FROM \"t\"")
+        try tx.execute(
+          "CREATE TRIGGER \"shows\" INSTEAD OF INSERT ON \"shown\" BEGIN INSERT INTO \"t\" VALUES (new.\"x\"); END"
+        )
+        try tx.execute("CREATE VIRTUAL TABLE \"found\" USING fts5(\"words\")")
+        try tx.insert("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        let earlier: Int64? = try tx.value("SELECT last_insert_rowid()")
+
+        // a WITHOUT ROWID table and a view: SELECT last_insert_rowid() still gives the earlier insert's id
+        let kinds: [(SQL, SQLiteInsertTarget)] = [
+          ("INSERT INTO \"coded\" (\"code\") VALUES (\("a"))", .withoutRowid),
+          ("INSERT INTO \"shown\" (\"x\") VALUES (\(9))", .view),
+        ]
+        for (sql, kind) in kinds {
+          let refused = #expect(throws: SQLiteError.insertWithoutRowid(sql: sql.text, table: kind))
+          {
+            try tx.insert(sql)
+          }
+          try tx.execute(sql)
+          let after: Int64? = try tx.value("SELECT last_insert_rowid()")
+          #expect(after == earlier, "the stale id is what the words' second fix reads")
+          #expect(
+            refused?.description.contains("last_insert_rowid") == false,
+            "the words for \(sql.text) name SELECT last_insert_rowid(), which gives \(String(describing: after)), an earlier insert's id"
+          )
+        }
+
+        // an FTS5 table: a RETURNING of its key, the rowid, gives -1
+        let searched: SQL = "INSERT INTO \"found\" (\"words\") VALUES (\("a b"))"
+        let refused = #expect(
+          throws: SQLiteError.insertWithoutRowid(sql: searched.text, table: .virtual)
+        ) {
+          try tx.insert(searched)
+        }
+        let returned = try tx.row(
+          "INSERT INTO \"found\" (\"words\") VALUES (\("c d")) RETURNING rowid AS \"id\"")
+        let id: Int64? = try returned?["id"]
+        let made: Int64? = try tx.value("SELECT max(rowid) FROM \"found\"")
+        #expect(id == -1, "a RETURNING of an FTS5 table's rowid SQLite chose gives -1")
+        #expect(made == 1)
+        // the words' fix gives the id
+        try tx.execute(searched)
+        let afterExecute: Int64? = try tx.value("SELECT last_insert_rowid()")
+        let latest: Int64? = try tx.value("SELECT max(rowid) FROM \"found\"")
+        #expect(afterExecute == latest && latest == 2)
+        #expect(
+          refused?.description.contains("RETURNING") == false,
+          "the words for an FTS5 table name a RETURNING of its key, which gives -1")
       }
     }
   }

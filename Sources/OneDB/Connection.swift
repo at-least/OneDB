@@ -360,23 +360,21 @@ final class ReadLimit: Sendable {
     return parsed
   }
 
-  private var insertions: [String: [String]] = [:]
+  /// By the pieces, not the text: a value and a parameter written by hand in its place make one text. With the
+  /// schema's version, as what the table is decides what is refused.
+  private var insertions: [[String]: (made: [String], schemaVersion: String)] = [:]
 
   /// The pieces `insert` runs for a statement it was given: a RETURNING of the rowid where the statement ends, its `;`
   /// left out. That it is an INSERT and where it ends SQLite says, so a comment or a WITH before it changes nothing.
   func insertion(of sql: String, pieces: [String]) throws(SQLiteError) -> [String] {
-    if let found = insertions[sql] { return found }
+    let schemaVersion = try answerOfOwn("PRAGMA schema_version")[0]
+    if let found = insertions[pieces], found.schemaVersion == schemaVersion { return found.made }
     let parsed = try makeStatement(sql, pieces: pieces)
     defer { unsafe parsed.statement.finalize() }
     guard let write = parsed.firstWrite, write.action == SQLITE_INSERT,
       parsed.statement.columnCount == 0
     else { throw .notAnInsert(sql: sql) }
-    // the RETURNING of an FTS5 table gives -1 for a rowid SQLite chose
-    let table = write.table.replacingOccurrences(of: "'", with: "''")
-    let virtual = try answerOfOwn(
-      "SELECT count(*) FROM sqlite_schema WHERE \"name\" = '\(table)' AND \"sql\" LIKE 'CREATE VIRTUAL TABLE%'"
-    )
-    guard virtual == ["0"] else { throw .insertWithoutRowid(sql: sql) }
+    let rowid = try rowidName(of: write.table, sql: sql)
     let utf8 = Array(sql.utf8)
     let end =
       parsed.length > 0 && utf8[parsed.length - 1] == UInt8(ascii: ";")
@@ -386,19 +384,44 @@ final class ReadLimit: Sendable {
     let kept = end - (utf8.count - last.count)
     precondition(kept >= 0, "the statement of \(sql) ends before its last value")
     var made = pieces
-    made[made.count - 1] = String(decoding: last.prefix(kept), as: UTF8.self) + SQL.returningRowid
+    made[made.count - 1] =
+      String(decoding: last.prefix(kept), as: UTF8.self) + "\nRETURNING \(rowid) AS \"rowid\""
     // the caller's statement prepared, so a refusal of this one is the RETURNING's: kept for the call
     do throws(SQLiteError) {
       _ = try statement(for: SQL.text(of: made), pieces: made)
-    } catch .failed(let failure) where failure.message == "no such column: rowid" {
-      throw .insertWithoutRowid(sql: sql)
-    } catch {
+    } catch .failed(let failure) where failure.code == SQLITE_ERROR {
       // a CREATE TABLE writes sqlite_schema first, and takes no RETURNING
       throw .notAnInsert(sql: sql)
     }
     if insertions.count >= Self.keptLimit { insertions = [:] }
-    insertions[sql] = made
+    insertions[pieces] = (made, schemaVersion)
     return made
+  }
+
+  private static let rowidNames = ["rowid", "_rowid_", "oid"]
+
+  /// The first of SQLite's names for the rowid that no column of `table` takes; refused where the rowid is none
+  /// `insert` can give back: a view's, a virtual table's, a WITHOUT ROWID table's, or one every name hides.
+  private func rowidName(of table: String, sql: String) throws(SQLiteError) -> String {
+    let name = table.replacingOccurrences(of: "'", with: "''")
+    let names = Self.rowidNames.map { "'\($0)'" }.joined(separator: ", ")
+    // an aggregate, so a row comes for a table pragma_table_list does not list under main: sqlite_master, which a
+    // CREATE TABLE writes first, and a table made in temp
+    let answer = try answerOfOwn(
+      """
+      SELECT coalesce(max("type"), ''), coalesce(max("wr"), 0), coalesce((SELECT group_concat(lower("name"), ' ') \
+      FROM pragma_table_xinfo('\(name)') WHERE lower("name") IN (\(names))), '') \
+      FROM pragma_table_list WHERE "schema" = 'main' AND "name" = '\(name)'
+      """)
+    if answer[0] == "view" { throw .insertWithoutRowid(sql: sql, table: .view) }
+    if answer[0] == "virtual" { throw .insertWithoutRowid(sql: sql, table: .virtual) }
+    if answer[1] == "1" { throw .insertWithoutRowid(sql: sql, table: .withoutRowid) }
+    let taken = answer[2].split(separator: " ")
+    guard let free = Self.rowidNames.first(where: { !taken.contains(Substring($0)) })
+    else {
+      throw .insertWithoutRowid(sql: sql, table: .rowidNamesTaken)
+    }
+    return free
   }
 
   /// A hand-written `?1`, or a value's own name written again, is that value's parameter: `made` hides both, so the
