@@ -1,13 +1,13 @@
 {
-  "originHash" : "b6cb499c17f4d6f77d045759d6d86c821e4f35081f9b7a0525932bd65fa7b88b",
+  "originHash" : "ccf7b89731834994f95cedf2edff16c7e2e12332ec28e4dc7e256f7d5448748a",
   "pins" : [
     {
       "identity" : "onegate",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/newlix/OneGate.git",
       "state" : {
-        "revision" : "15d0555535ac03af91169cd6b0b8d0803256b86b",
-        "version" : "0.10.0"
+        "revision" : "c4b27eb9bfb35bcacf707dbe00ab394f32b9aced",
+        "version" : "0.10.1"
       }
     }
   ],
