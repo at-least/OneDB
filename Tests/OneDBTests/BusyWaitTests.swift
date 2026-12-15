@@ -5,6 +5,7 @@ import Testing
 @Suite struct BusyWaitTests {
   /// The order a process with stretched timers makes: each pause lasts ten times what was asked, so pauses asked as 1
   /// and 2 milliseconds take the whole timeout of 30 by the clock, where the pauses asked for reach it at the 5th try.
+  /// At most 2: a thread taken off its core during a pause makes it longer still, and fewer tries.
   @Test func aWaitWhosePausesRanLongEndsWhenTheClockSaysTheTimeoutPassed() {
     let wait = BusyWait(timeout: .milliseconds(30))
     let clock = SuspendingClock()
@@ -20,8 +21,8 @@ import Testing
       tries += 1
     }
     #expect(
-      tries == 2,
-      "the wait whose pauses lasted ten times their length ended after \(tries) tries, want 2: what counts is how long the pauses took"
+      tries <= 2,
+      "the wait whose pauses lasted ten times their length ended after \(tries) tries, want 2 at most: what counts is how long the pauses took"
     )
   }
 
