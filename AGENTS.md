@@ -3,8 +3,9 @@
 - The gate is `gate test`, OneGate's command, on the package Gate/: before each stage's commit it runs every check and
   the test steps whose `reads` hold a change; `gate test --all` runs every step and records the tree's pass, before main
   moves to a stack of commits and before a tag. It needs the network. Built and gated on lab (x86_64).
-- NOTICE's first section is written by `scripts/update-sqlite.sh` alone; never edit it by hand: the gate reads only the
-  SHA-256 lines of it.
+- NOTICE's first section and Tests/OneDBTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never edit
+  them by hand: of NOTICE the gate reads only the SHA-256 lines, and a wrong Pinned.swift fails VersionTests with no word
+  of the script.
 - A new way for a caller to get the API wrong gets its refusal before it ships: a planted file in CompileTests when
   the compiler can refuse it (compiled with `-emit-sil`: a typecheck alone passes a transaction escaping into a Task),
   an error case whose words name the fix otherwise. Read swiftc's own words for the mistake first: where it says only
