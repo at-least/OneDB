@@ -8,8 +8,9 @@ trap 'rm -rf "$work"' EXIT
 curl -sS -m 60 -o "$work/download.html" https://sqlite.org/download.html
 # PRODUCT,<version>,<year>/sqlite-amalgamation-<n>.zip,<size>,<sha3-256>
 line=$(grep -E '^PRODUCT,[0-9.]+,[0-9]{4}/sqlite-amalgamation-[0-9]+\.zip,' "$work/download.html" || true)
-[ -n "$line" ] && [ "$(printf '%s\n' "$line" | wc -l)" -eq 1 ] || {
-  printf 'the download page lists %s amalgamations, where one is wanted:\n%s\n' "$(printf '%s' "$line" | grep -c .)" "$line" >&2
+listed=$(grep -c . <<<"$line" || true)
+[[ $listed -eq 1 ]] || {
+  printf 'the download page lists %s amalgamations, where one is wanted:\n%s\n' "$listed" "$line" >&2
   exit 1
 }
 IFS=, read -r _ version path size sha3 <<<"$line"
@@ -17,19 +18,27 @@ url=https://sqlite.org/$path
 mkdir "$work/zip"
 curl -sS -m 300 -o "$work/zip/amalgamation.zip" "$url"
 got3=$(openssl dgst -sha3-256 -r "$work/zip/amalgamation.zip" | cut -d ' ' -f 1)
-[ "$got3" = "$sha3" ] || { echo "$url: SHA3-256 $got3, the page says $sha3" >&2; exit 1; }
+[[ $got3 == "$sha3" ]] || {
+  echo "$url: SHA3-256 $got3, the page says $sha3" >&2; exit 1
+}
 got_size=$(wc -c <"$work/zip/amalgamation.zip" | tr -d ' ')
-[ "$got_size" = "$size" ] || { echo "$url: $got_size bytes, the page says $size" >&2; exit 1; }
+[[ $got_size == "$size" ]] || {
+  echo "$url: $got_size bytes, the page says $size" >&2; exit 1
+}
 sha256=$(openssl dgst -sha256 -r "$work/zip/amalgamation.zip" | cut -d ' ' -f 1)
 mkdir "$work/unzipped"
 unzip -q "$work/zip/amalgamation.zip" -d "$work/unzipped"
 from=$work/unzipped/$(basename "$path" .zip)
 header_version=$(sed -n 's/^#define SQLITE_VERSION  *"\(.*\)"$/\1/p' "$from/sqlite3.h")
-[ "$header_version" = "$version" ] || { echo "the zip's sqlite3.h is $header_version, not $version" >&2; exit 1; }
+[[ $header_version == "$version" ]] || {
+  echo "the zip's sqlite3.h is $header_version, not $version" >&2; exit 1
+}
 source_id=$(sed -n 's/^#define SQLITE_SOURCE_ID  *"\(.*\)"$/\1/p' "$from/sqlite3.h")
 released=$(curl -sS -m 60 https://sqlite.org/changes.html |
   sed -n "s|.*<h3>\([0-9-]*\) (${version//./\\.})</h3>.*|\1|p" | head -n 1)
-[ -n "$released" ] || { echo "changes.html names no release date for $version" >&2; exit 1; }
+[[ -n $released ]] || {
+  echo "changes.html names no release date for $version" >&2; exit 1
+}
 
 c=$root/Sources/CSQLite
 cp "$from/sqlite3.c" "$c/sqlite3.c"
@@ -43,6 +52,10 @@ let pinnedSourceID =
   "$source_id"
 EOF
 
+sha256_c=$(openssl dgst -sha256 -r "$c/sqlite3.c" | cut -d ' ' -f 1)
+sha256_h=$(openssl dgst -sha256 -r "$c/include/sqlite3.h" | cut -d ' ' -f 1)
+sha256_shell=$(openssl dgst -sha256 -r "$root/Sources/sqlite3/shell.c" | cut -d ' ' -f 1)
+today=$(date -u +%Y-%m-%d)
 notice=$root/NOTICE
 {
   echo "OneDB carries SQLite $version (https://sqlite.org), released $released, source id"
@@ -52,13 +65,15 @@ notice=$root/NOTICE
   echo "  $url ($size bytes)"
   echo "  SHA3-256 $sha3 (as sqlite.org's download page prints it)"
   echo "  SHA-256  $sha256"
-  echo "  sqlite3.c SHA-256 $(openssl dgst -sha256 -r "$c/sqlite3.c" | cut -d ' ' -f 1)"
-  echo "  sqlite3.h SHA-256 $(openssl dgst -sha256 -r "$c/include/sqlite3.h" | cut -d ' ' -f 1)"
-  echo "  shell.c SHA-256 $(openssl dgst -sha256 -r "$root/Sources/sqlite3/shell.c" | cut -d ' ' -f 1)"
-  echo "  taken $(date -u +%Y-%m-%d) by scripts/update-sqlite.sh"
+  echo "  sqlite3.c SHA-256 $sha256_c"
+  echo "  sqlite3.h SHA-256 $sha256_h"
+  echo "  shell.c SHA-256 $sha256_shell"
+  echo "  taken $today by scripts/update-sqlite.sh"
   echo
   sed -n '/^SQLite is in the public domain/,$p' "$notice" 2>/dev/null || true
 } >"$work/NOTICE"
-grep -q '^SQLite is in the public domain' "$work/NOTICE" || { echo "NOTICE lost its license section" >&2; exit 1; }
+grep -q '^SQLite is in the public domain' "$work/NOTICE" || {
+  echo "NOTICE lost its license section" >&2; exit 1
+}
 mv "$work/NOTICE" "$notice"
 echo "vendored SQLite $version ($released), SHA3-256 $sha3"
