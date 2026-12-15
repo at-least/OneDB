@@ -88,8 +88,8 @@ struct Child {
       let said = await child.nextLine()
       #expect(child.kill() == SIGKILL)
       #expect(
-        said == "inside",
-        "OneDBCrashChild printed \(said ?? "nothing"), want \"inside\", which it prints once its second write holds 200 rows: what stopped it before is on standard error"
+        said == "inside the second write transaction",
+        "OneDBCrashChild printed \(said ?? "nothing"), want \"inside the second write transaction\", which it prints once its second write holds 200 rows: what stopped it before is on standard error"
       )
       let wal = try #require(
         try FileManager.default.attributesOfItem(atPath: path + "-wal")[.size] as? Int)

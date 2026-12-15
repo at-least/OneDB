@@ -108,34 +108,16 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     switch self {
     case .busy(let failure):
       failure.step == .beginWrite
-        ? "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock for the whole wait of ten seconds: call again, or end that connection's transaction"
-        : "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock for the whole wait of ten seconds: call again, or end that connection's transaction"
+        ? "the write could not start (\(failure.extendedCode)): \(failure.message); another connection, of this process or another, held this file's write lock for the whole wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds: call again, or end that connection's transaction"
+        : "SQLite is busy (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql)); another connection held the lock for the whole wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds: call again, or end that connection's transaction"
     case .constraint(let failure):
       failure.step == .commit
         ? "SQLite refused the commit of this write by a constraint (\(failure.extendedCode)): \(failure.message); a row is left referring to a row that is not there, and nothing was committed: insert the row referred to, or delete the row that refers, before the body returns"
         : "SQLite refused by a constraint (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql))"
+          + failure.constraintAdvice
     case .failed(let failure):
       "SQLite failed (\(failure.extendedCode)): \(failure.message), \(failure.step.place(failure.sql))"
-        + (failure.message.hasPrefix("near \":value")
-          ? "; if a value stands there where SQLite takes no parameter, write a table's or column's name as \\(identifier:), a part of the statement as \\(sql:), an integer as \\(literal:)"
-          : "")
-        + (failure.message.hasSuffix("cannot use variables")
-          || failure.message == "parameters are not allowed in views"
-          ? "; the body of a trigger or a view takes no value: write an integer there as \\(literal:), any other in the SQL itself"
-          : "")
-        + (failure.message.hasPrefix("parameters prohibited in")
-          ? "; an expression the schema keeps (a CHECK, a generated column, an index) takes no value: write an integer there as \\(literal:), any other in the SQL itself"
-          : "")
-        // SQLite's words do not say what in the DEFAULT is not constant
-        + (failure.message.hasPrefix("default value of column")
-          && failure.sql.contains(SQL.parameterPrefix)
-          ? "; if a value stands in that DEFAULT, which the schema keeps and which takes none, write an integer there as \\(literal:), any other in the SQL itself"
-          : "")
-        + (failure.message.hasPrefix("near \"SELECT\"") && failure.sql.contains(SQL.listOpening)
-          ? "; if a list stands there, write it inside parentheses, as in IN (\\(ids))" : "")
-        + (failure.message.hasPrefix("cannot VACUUM") ? "; call db.vacuum() outside any write" : "")
-        + (failure.code == SQLITE_LOCKED
-          ? "; this statement cannot run inside a transaction, which every body is" : "")
+        + failure.advice
     case .noStatement(let sql):
       "no statement in \(quoted(sql)): give the call one SQL statement"
     case .severalStatements(let sql):
@@ -219,14 +201,14 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
           : "")
         + "; copy every row the others refer to into the rebuilt table, or delete or repoint those that refer"
     case .noFile(let path):
-      "no file is at \(quoted(path)), which was opened as .mustExist: give the path the database is at, or make one there with SQLiteDatabase(path:file: .mustBeNew)"
+      "no file is at \(quoted(path)), which was opened as .mustExist: give the path the database is at, or make one there, in a folder that is there, with SQLiteDatabase(path: \(path.debugDescription), file: .mustBeNew)"
     case .fileExists(let path):
-      "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path:file: .mustExist)"
+      "something is at \(quoted(path)) already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \(path.debugDescription), file: .mustExist)"
     case .cannotOpen(let path, let failure):
       if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.message)"
       } else if failure.code == SQLITE_BUSY {
-        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection holds its lock for longer than the wait of ten seconds: end the program that has the file open, or open again"
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection holds its lock for longer than the wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds: end the program that has the file open, or open again"
       } else {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
       }
@@ -237,6 +219,91 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
 extension SQLiteError {
   /// - Complexity: O(n) in the columns or the violations the error holds.
   public var errorDescription: String? { description }
+}
+
+extension SQLiteFailure {
+  /// What to do about a failure, each way that its words point to, as `; …`.
+  fileprivate var advice: String {
+    var ways: [String] = []
+    if message.hasPrefix("near \"\(SQL.parameterPrefix)") {
+      ways.append(
+        "if a value stands there where SQLite takes no parameter, write a table's or column's name as \\(identifier:), a part of the statement as \\(sql:), an integer as \\(literal:)"
+      )
+    }
+    if message.hasSuffix("cannot use variables")
+      || message == "parameters are not allowed in views"
+    {
+      ways.append(
+        "the body of a trigger or a view takes no value: write an integer there as \\(literal:), any other in the SQL itself"
+      )
+    }
+    if message.hasPrefix("parameters prohibited in") {
+      ways.append(
+        "an expression the schema keeps (a CHECK, a generated column, an index) takes no value: write an integer there as \\(literal:), any other in the SQL itself"
+      )
+    }
+    // SQLite's words do not say what in the DEFAULT is not constant
+    if message.hasPrefix("default value of column"), sql.contains(SQL.parameterPrefix) {
+      ways.append(
+        "if a value stands in that DEFAULT, which the schema keeps and which takes none, write an integer there as \\(literal:), any other in the SQL itself"
+      )
+    }
+    if message.hasPrefix("near \"SELECT\""), sql.contains(SQL.listOpening) {
+      ways.append("if a list stands there, write it inside parentheses, as in IN (\\(ids))")
+    }
+    if message.hasPrefix("cannot VACUUM") { ways.append("call db.vacuum() outside any write") }
+    if code == SQLITE_LOCKED {
+      ways.append("this statement cannot run inside a transaction, which every body is")
+    }
+    if message.hasPrefix("foreign key mismatch") {
+      ways.append(
+        "a foreign key refers to columns that are not its table's PRIMARY KEY and have no UNIQUE index: refer to the key, or make a UNIQUE index of those columns first"
+      )
+    }
+    if let way = wayOutsideTheStatement { ways.append(way) }
+    // a vacuum's checkpoint says in its place that a later write does what it did not
+    if ways.isEmpty, step != .vacuumCheckpoint {
+      ways.append(
+        "SQLite's words above are all that is known: check "
+          + (step == .statement
+            ? "the statement, its values, and the tables and columns it names"
+            : "the file and what else has it open") + " against them")
+    }
+    return ways.map { "; \($0)" }.joined()
+  }
+
+  /// For a result that comes from the file, its disk or the memory, whatever the statement.
+  private var wayOutsideTheStatement: String? {
+    switch code {
+    case SQLITE_NOMEM: "read fewer or smaller rows at a time, or give this process more memory"
+    case SQLITE_FULL:
+      "free space on the disk the file is on, and on that of the temporary folder, where a VACUUM or the sort of a large result writes"
+    case SQLITE_READONLY: "make the file and its folder writable for this process"
+    case SQLITE_CORRUPT:
+      "the file is damaged: restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
+    case SQLITE_NOTADB:
+      "something wrote over the file since it was opened: restore it from a copy"
+    case SQLITE_IOERR where step != .vacuumCheckpoint:
+      "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open"
+    default: nil
+    }
+  }
+
+  fileprivate var constraintAdvice: String {
+    if message == "FOREIGN KEY constraint failed" {
+      return
+        "; a row would refer to a row that is not there: insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
+    }
+    if extendedCode == Self.refusedByATrigger {
+      return
+        "; a trigger refused it, and the words are the trigger's: look at the triggers of the table written to"
+    }
+    return
+      "; change the values, or the rows already there that conflict, to meet the constraint named"
+  }
+
+  /// SQLITE_CONSTRAINT_TRIGGER, a macro Swift does not import.
+  private static let refusedByATrigger = SQLITE_CONSTRAINT | (7 << 8)
 }
 
 private func quoted(_ text: String) -> String { "`\(text)`" }

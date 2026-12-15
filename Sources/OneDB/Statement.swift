@@ -60,30 +60,49 @@ import Foundation
     }
   }
 
-  /// Of the row stepped to, copied out of SQLite's memory, which the next step takes back. Nil for a TEXT that is not
-  /// UTF-8.
-  func value(at column: Int32) -> SQLiteValue? {
+  /// Of the row stepped to, copied out of SQLite's memory, which the next step takes back.
+  func value(at column: Int32) -> ColumnReading {
     switch unsafe sqlite3_column_type(pointer, column) {
-    case SQLITE_INTEGER: return unsafe .integer(sqlite3_column_int64(pointer, column))
-    case SQLITE_FLOAT: return unsafe .real(sqlite3_column_double(pointer, column))
+    case SQLITE_INTEGER: return unsafe .value(.integer(sqlite3_column_int64(pointer, column)))
+    case SQLITE_FLOAT: return unsafe .value(.real(sqlite3_column_double(pointer, column)))
     case SQLITE_TEXT:
-      guard let text = unsafe sqlite3_column_text(pointer, column) else { return .text("") }
-      let count = unsafe Int(sqlite3_column_bytes(pointer, column))
-      return unsafe String(
-        validating: UnsafeBufferPointer(start: text, count: count), as: UTF8.self
-      ).map { .text($0) }
+      // the text before its count: the call that gives the text may convert it
+      let text = unsafe sqlite3_column_text(pointer, column)
+      return unsafe .text(text, count: Int(sqlite3_column_bytes(pointer, column)))
     case SQLITE_BLOB:
-      let count = unsafe Int(sqlite3_column_bytes(pointer, column))
-      guard let blob = unsafe sqlite3_column_blob(pointer, column), count > 0 else {
-        return .blob(Data())
-      }
-      return unsafe .blob(Data(bytes: blob, count: count))
-    default: return .null
+      let blob = unsafe sqlite3_column_blob(pointer, column)
+      return unsafe .blob(blob, count: Int(sqlite3_column_bytes(pointer, column)))
+    default: return .value(.null)
     }
   }
 
-  /// The row's column as SQLite writes it in text, nil for NULL.
+  func isNull(at column: Int32) -> Bool {
+    unsafe sqlite3_column_type(pointer, column) == SQLITE_NULL
+  }
+
+  /// The row's column as SQLite writes it in text. Nil for NULL, and where SQLite had no memory for the text.
   func text(at column: Int32) -> String? {
     unsafe sqlite3_column_text(pointer, column).map { unsafe String(cString: $0) }
+  }
+}
+
+/// What SQLite gave for a column of a row.
+enum ColumnReading: Equatable {
+  case value(SQLiteValue)
+  case notUTF8
+  case outOfMemory
+
+  /// SQLite gives an empty TEXT an address too: none is a text it had no memory for.
+  static func text(_ text: UnsafePointer<UInt8>?, count: Int) -> ColumnReading {
+    guard let text = unsafe text else { return .outOfMemory }
+    let bytes = unsafe UnsafeBufferPointer(start: text, count: count)
+    guard let string = unsafe String(validating: bytes, as: UTF8.self) else { return .notUTF8 }
+    return .value(.text(string))
+  }
+
+  /// SQLite gives an empty BLOB no address: none is one it had no memory for only where the BLOB has bytes.
+  static func blob(_ blob: UnsafeRawPointer?, count: Int) -> ColumnReading {
+    guard let blob = unsafe blob else { return count > 0 ? .outOfMemory : .value(.blob(Data())) }
+    return unsafe .value(.blob(Data(bytes: blob, count: count)))
   }
 }

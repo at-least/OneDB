@@ -53,12 +53,22 @@ released=$(curl -sS --fail -m 60 https://sqlite.org/changes.html |
   exit 1
 }
 
+# before any file is written, so that a run that fails here leaves the checkout as it was
+notice=$root/NOTICE
+grep -q '^SQLite is in the public domain' "$notice" || {
+  echo "NOTICE has no line that starts 'SQLite is in the public domain', from which its license section is kept; no" \
+    "file was changed: restore it with git checkout HEAD -- NOTICE and run this again" >&2
+  exit 1
+}
+
+pinned=$root/Tests/OneDBTests/Pinned.swift
+had=$([[ ! -e $pinned ]] || sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' "$pinned")
 c=$root/Sources/CSQLite
 cp "$from/sqlite3.c" "$c/sqlite3.c"
 cp "$from/sqlite3.h" "$c/include/sqlite3.h"
 cp "$from/shell.c" "$root/Sources/sqlite3/shell.c"
 
-cat >"$root/Tests/OneDBTests/Pinned.swift" <<EOF
+cat >"$pinned" <<EOF
 // Written by scripts/update-sqlite.sh: the SQLite release vendored, as its sqlite3.h names it.
 let pinnedVersion = "$version"
 let pinnedSourceID =
@@ -69,7 +79,6 @@ sha256_c=$(openssl dgst -sha256 -r "$c/sqlite3.c" | cut -d ' ' -f 1)
 sha256_h=$(openssl dgst -sha256 -r "$c/include/sqlite3.h" | cut -d ' ' -f 1)
 sha256_shell=$(openssl dgst -sha256 -r "$root/Sources/sqlite3/shell.c" | cut -d ' ' -f 1)
 today=$(date -u +%Y-%m-%d)
-notice=$root/NOTICE
 {
   echo "OneDB carries SQLite $version (https://sqlite.org), released $released, source id"
   echo "$source_id."
@@ -83,13 +92,13 @@ notice=$root/NOTICE
   echo "  shell.c SHA-256 $sha256_shell"
   echo "  taken $today by scripts/update-sqlite.sh"
   echo
-  sed -n '/^SQLite is in the public domain/,$p' "$notice" 2>/dev/null || true
+  sed -n '/^SQLite is in the public domain/,$p' "$notice"
 } >"$work/NOTICE"
-grep -q '^SQLite is in the public domain' "$work/NOTICE" || {
-  echo "NOTICE has no line that starts 'SQLite is in the public domain', from which its license section is kept; the" \
-    "sources and Tests/OneDBTests/Pinned.swift are $version's already, NOTICE is unchanged: restore it with" \
-    "git checkout HEAD -- NOTICE and run this again" >&2
-  exit 1
-}
 mv "$work/NOTICE" "$notice"
-echo "vendored SQLite $version ($released), SHA3-256 $sha3, in ${SECONDS} s: run gate test, whose tests say what it changed"
+if [[ $had == "$version" ]]; then
+  echo "SQLite $version ($released), SHA3-256 $sha3, was vendored already: its files are written again, in ${SECONDS} s:" \
+    "run gate test where git status shows a change"
+else
+  echo "vendored SQLite $version ($released), SHA3-256 $sha3, where ${had:-no release} was, in ${SECONDS} s:" \
+    "run gate test, whose tests say what it changed"
+fi

@@ -3,6 +3,9 @@ import OneDB
 import TestSupport
 import Testing
 
+private let notADatabase =
+  "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there"
+
 /// What an open does with what it finds at the path, by what its caller expects there.
 @Suite struct ExpectedFileTests {
   @Test(arguments: ["absent.db", "no-such-folder/absent.db"])
@@ -14,7 +17,7 @@ import Testing
       }
       #expect(
         refused?.description
-          == "no file is at `\(path)`, which was opened as .mustExist: give the path the database is at, or make one there with SQLiteDatabase(path:file: .mustBeNew)"
+          == "no file is at `\(path)`, which was opened as .mustExist: give the path the database is at, or make one there, in a folder that is there, with SQLiteDatabase(path: \"\(path)\", file: .mustBeNew)"
       )
       let left = try FileManager.default.contentsOfDirectory(atPath: folder.path)
       #expect(left == [])
@@ -43,7 +46,7 @@ import Testing
       }
       #expect(
         refused?.description
-          == "something is at `\(path)` already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path:file: .mustExist)"
+          == "something is at `\(path)` already, where .mustBeNew makes a file: give a path where nothing is, or open the database there with SQLiteDatabase(path: \"\(path)\", file: .mustExist)"
       )
       #expect(try Data(contentsOf: URL(filePath: path)) == bytes)
     }
@@ -96,8 +99,8 @@ import Testing
 
   @Test(arguments: [
     (SQLiteFile.mustExist, "", "the file is empty, so no database, and .mustExist makes none"),
-    (.mustExist, "!", "file is not a database"),
-    (.madeIfMissing, "!", "file is not a database"),
+    (.mustExist, "!", notADatabase),
+    (.madeIfMissing, "!", notADatabase),
     (.madeIfMissing, "a note of one line\n", "file is not a database"),
   ])
   func aFileThatHoldsNoDatabaseIsRefusedAndKeptAsItIs(

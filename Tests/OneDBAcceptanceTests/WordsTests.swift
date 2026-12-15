@@ -145,6 +145,9 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
 ]
 
+private let checkTheStatement =
+  "; SQLite's words above are all that is known: check the statement, its values, and the tables and columns it names against them"
+
 @Suite struct WordsTests {
   @Test(arguments: wordsOfEachRefusal)
   func aRefusalSaysWhatIsWrongAndItsFix(_ refusal: SQLiteError, _ words: String) {
@@ -160,7 +163,8 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
       let words = refused?.description ?? ""
       #expect(
         words
-          == "SQLite failed (1): near \"SELECT\": syntax error, for `SELECT 1 AS \"x\" SELECT 2`",
+          == "SQLite failed (1): near \"SELECT\": syntax error, for `SELECT 1 AS \"x\" SELECT 2`"
+          + checkTheStatement,
         "a syntax error at a SELECT in a statement with no list says: \(words)")
     }
   }
@@ -228,7 +232,7 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
         ),
         (
           "CREATE TABLE \"d\" (\"a\" INTEGER, \"b\" INTEGER DEFAULT (\"a\" + 1))",
-          "default value of column [b] is not constant", ""
+          "default value of column [b] is not constant", checkTheStatement
         ),
       ]
       for (sql, sqlitesWords, hint) in refusals {
@@ -254,7 +258,8 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
       }
       let words = refused?.description ?? ""
       #expect(
-        words == "SQLite failed (1): no such column: rowid, for `SELECT rowid FROM \"coded\"`",
+        words == "SQLite failed (1): no such column: rowid, for `SELECT rowid FROM \"coded\"`"
+          + checkTheStatement,
         "a rowid read by a statement tx.insert did not make says: \(words)")
     }
   }
@@ -297,8 +302,42 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
       }
       let words = refused?.description ?? ""
       #expect(
-        words.hasSuffix(", in the check of every foreign key before the commit"),
+        words.hasSuffix(
+          ", in the check of every foreign key before the commit; a foreign key refers to columns that are not its table's PRIMARY KEY and have no UNIQUE index: refer to the key, or make a UNIQUE index of those columns first"
+        ),
         "a reference that cannot be checked says: \(words)")
+    }
+  }
+
+  @Test func aConstraintIsToldWhatMeetsIt() async throws {
+    try await withScratch { folder in
+      let db = try await family(folder)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        try tx.execute(
+          "CREATE TRIGGER \"kept\" BEFORE DELETE ON \"t\" BEGIN SELECT RAISE(ABORT, 'the rows of t are kept'); END"
+        )
+      }
+      let refusals: [(SQL, String)] = [
+        (
+          "INSERT INTO \"parents\" (\"id\") VALUES (1)",
+          "SQLite refused by a constraint (1555): UNIQUE constraint failed: parents.id, for `INSERT INTO \"parents\" (\"id\") VALUES (1)`; change the values, or the rows already there that conflict, to meet the constraint named"
+        ),
+        (
+          "INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)",
+          "SQLite refused by a constraint (787): FOREIGN KEY constraint failed, for `INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)`; a row would refer to a row that is not there: insert the row referred to first, or delete the rows that refer before the row they refer to; to drop or rebuild a table that others refer to, call db.writeWithoutForeignKeys, which deletes none of their rows"
+        ),
+        (
+          "DELETE FROM \"t\"",
+          "SQLite refused by a constraint (1811): the rows of t are kept, for `DELETE FROM \"t\"`; a trigger refused it, and the words are the trigger's: look at the triggers of the table written to"
+        ),
+      ]
+      for (sql, want) in refusals {
+        let refused = await #expect(throws: SQLiteError.self) {
+          try await db.write { tx in try tx.execute(sql) }
+        }
+        #expect(refused?.description == want)
+      }
     }
   }
 

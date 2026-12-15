@@ -16,8 +16,12 @@ public final class SQLiteDatabase: Sendable {
   /// Blocks the caller while it opens the file. One that throws after `.mustBeNew` made the file
   /// leaves it there, empty.
   public convenience init(path: String, file: SQLiteFile) throws(SQLiteError) {
-    try self.init(path: path, file: file, readers: 4, busyTimeout: .seconds(10))
+    try self.init(
+      path: path, file: file, readers: 4, busyTimeout: .seconds(Self.busyTimeoutSeconds))
   }
+
+  /// How long a statement waits for another connection's lock before `SQLiteError.busy`, whose words name it.
+  static let busyTimeoutSeconds = 10
 
   init(path: String, file: SQLiteFile, readers readerCount: Int, busyTimeout: Duration)
     throws(SQLiteError)

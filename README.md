@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "git@github.com:newlix/OneDB.git", exact: "0.12.0")   // product "OneDB"
+.package(url: "git@github.com:newlix/OneDB.git", exact: "0.13.0")   // product "OneDB"
 
 import OneDB
 
@@ -118,7 +118,7 @@ let story: (name: String, made: Date)? = try await db.read { tx in
   `INSERT INTO "notes_fts" ("notes_fts", "rank") VALUES ('secure-delete', 1)`.
 - Fixed, not options: WAL, foreign keys enforced, every commit synced (`synchronous = FULL`), a deleted row's
   bytes overwritten with zeros (`secure_delete`, a full-text index apart; the log file beside the database keeps
-  earlier pages until `close()`), a ten-second wait for another connection's lock before `SQLiteError.busy`. A body
+  earlier pages until `close()`), a bounded wait for another connection's lock before `SQLiteError.busy`, whose words say how long. A body
   cannot change them; it sets only `PRAGMA user_version`.
 - Not here, on purpose: a migrator, a query builder, record mapping, savepoints, custom SQL functions, `ATTACH`,
   temporary tables, in-memory databases, and observation: a caller that shows data another call may change reads it

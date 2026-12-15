@@ -23,14 +23,20 @@ enum Verdict: Equatable {
 private struct Parsed {
   let statement: Statement
   let makesSchema: Bool
+  let altersTable: Bool
   let firstWrite: (action: Int32, table: String)?
   /// The bytes of the text up to the end of its statement, its `;` included.
   let length: Int
+
+  /// SQLite gives an ALTER TABLE that checks the rows already there (ADD COLUMN … NOT NULL) a column, the check's own,
+  /// and never a row.
+  var returnsRows: Bool { !altersTable && statement.columnCount > 0 }
 }
 
 private struct ParseReport {
   var refusal: ParseRefusal?
   var makesSchema = false
+  var altersTable = false
   /// The first INSERT, UPDATE or DELETE authorized, with its table: the statement's own, which SQLite authorizes before
   /// a trigger's.
   var firstWrite: (action: Int32, table: String)?
@@ -108,6 +114,7 @@ private let authorize:
       schema: unsafe isPragma ? schema.map { unsafe String(cString: $0) } : nil,
       mode: authorizer.mode)
     authorizer.report.note(verdict)
+    if action == SQLITE_ALTER_TABLE { authorizer.report.altersTable = true }
     let writes = action == SQLITE_INSERT || action == SQLITE_UPDATE || action == SQLITE_DELETE
     if writes, authorizer.report.firstWrite == nil {
       authorizer.report.firstWrite = unsafe (action, name.map { unsafe String(cString: $0) } ?? "")
@@ -154,7 +161,7 @@ final class ReadLimit: Sendable {
   private let authorizer = Authorizer()
 
   static let keptLimit = 128
-  private var kept: [String: (statement: Statement, lastUse: UInt64, makesSchema: Bool)] = [:]
+  private var kept: [String: (parsed: Parsed, lastUse: UInt64)] = [:]
   private var useCount: UInt64 = 0
   /// Apart from `kept`: prepared with transaction control allowed, which a body's `COMMIT` must never find.
   private var ownKept: [String: Statement] = [:]
@@ -226,7 +233,8 @@ final class ReadLimit: Sendable {
       path, code: SQLITE_NOTADB,
       saying: isEmpty
         ? "the file is empty, so no database, and .mustExist makes none: give the path the database is at, or open it as .madeIfMissing to make one there"
-        : "file is not a database: give the path the database is at, or a path where nothing is")
+        : "file is not a database: give the path the database is at, or open a path where nothing is as .madeIfMissing to make one there"
+    )
   }
 
   private init(path: String, writer: Bool, file: SQLiteFile, busyTimeout: Duration)
@@ -285,7 +293,7 @@ final class ReadLimit: Sendable {
   }
 
   func close() {
-    for entry in kept.values { unsafe entry.statement.finalize() }
+    for entry in kept.values { unsafe entry.parsed.statement.finalize() }
     kept = [:]
     for statement in ownKept.values { unsafe statement.finalize() }
     ownKept = [:]
@@ -322,24 +330,21 @@ final class ReadLimit: Sendable {
     return error
   }
 
-  private func statement(for sql: String, pieces: [String]) throws(SQLiteError)
-    -> (statement: Statement, makesSchema: Bool)
-  {
+  private func keptStatement(for sql: String, pieces: [String]) throws(SQLiteError) -> Parsed {
     useCount += 1
     if let found = kept[sql] {
-      kept[sql] = (found.statement, useCount, found.makesSchema)
-      return (found.statement, found.makesSchema)
+      kept[sql] = (found.parsed, useCount)
+      return found.parsed
     }
     let parsed = try makeStatement(sql, pieces: pieces)
-    let (made, makesSchema) = (parsed.statement, parsed.makesSchema)
     if kept.count >= Self.keptLimit,
       let oldest = kept.min(by: { $0.value.lastUse < $1.value.lastUse })
     {
-      unsafe oldest.value.statement.finalize()
+      unsafe oldest.value.parsed.statement.finalize()
       kept[oldest.key] = nil
     }
-    kept[sql] = (made, useCount, makesSchema)
-    return (made, makesSchema)
+    kept[sql] = (parsed, useCount)
+    return parsed
   }
 
   /// The caller finalizes the statement.
@@ -369,12 +374,12 @@ final class ReadLimit: Sendable {
   /// The pieces `insert` runs for a statement it was given: a RETURNING of the rowid where the statement ends, its `;`
   /// left out. That it is an INSERT and where it ends SQLite says, so a comment or a WITH before it changes nothing.
   func insertion(of sql: String, pieces: [String]) throws(SQLiteError) -> [String] {
-    let schemaVersion = try answerOfOwn("PRAGMA schema_version")[0]
+    let schemaVersion = try answerOfOwn("PRAGMA schema_version", inCallOf: sql)[0]
     if let found = insertions[pieces], found.schemaVersion == schemaVersion { return found.made }
     let parsed = try makeStatement(sql, pieces: pieces)
     defer { unsafe parsed.statement.finalize() }
     guard let write = parsed.firstWrite, write.action == SQLITE_INSERT,
-      parsed.statement.columnCount == 0
+      !parsed.returnsRows
     else { throw .notAnInsert(sql: sql) }
     let rowid = try rowidName(of: write.table, sql: sql)
     let utf8 = Array(sql.utf8)
@@ -391,10 +396,12 @@ final class ReadLimit: Sendable {
       + "\nRETURNING \(rowid) AS \"rowid\""
     // the caller's statement prepared, so a refusal of this one is the RETURNING's: kept for the call
     do throws(SQLiteError) {
-      _ = try statement(for: SQL.text(of: made), pieces: made)
+      _ = try keptStatement(for: SQL.text(of: made), pieces: made)
     } catch .failed(let failure) where failure.code == SQLITE_ERROR {
       // a CREATE TABLE writes sqlite_schema first, and takes no RETURNING
       throw .notAnInsert(sql: sql)
+    } catch {
+      throw Self.naming(.statement, sql: sql, in: error)
     }
     if insertions.count >= Self.keptLimit { insertions = [:] }
     insertions[pieces] = (made, schemaVersion)
@@ -415,7 +422,7 @@ final class ReadLimit: Sendable {
       SELECT coalesce(max("type"), ''), coalesce(max("wr"), 0), coalesce((SELECT group_concat(lower("name"), ' ') \
       FROM pragma_table_xinfo('\(name)') WHERE lower("name") IN (\(names))), '') \
       FROM pragma_table_list WHERE "schema" = 'main' AND "name" = '\(name)'
-      """)
+      """, inCallOf: sql)
     if answer[0] == "view" { throw .insertWithoutRowid(sql: sql, table: .view) }
     if answer[0] == "virtual" { throw .insertWithoutRowid(sql: sql, table: .virtual) }
     if answer[1] == "1" { throw .insertWithoutRowid(sql: sql, table: .withoutRowid) }
@@ -466,10 +473,14 @@ final class ReadLimit: Sendable {
     return try steps(statement)
   }
 
-  private static func naming(_ step: SQLiteStep, in error: SQLiteError) -> SQLiteError {
+  /// The error of a statement of the package's own as its caller is told it: by `step`, and by `sql`, the caller's
+  /// statement, where the step is one.
+  private static func naming(_ step: SQLiteStep, sql: String = "", in error: SQLiteError)
+    -> SQLiteError
+  {
     func own(_ cause: SQLiteFailure) -> SQLiteFailure {
       SQLiteFailure(
-        code: cause.code, extendedCode: cause.extendedCode, message: cause.message, sql: "",
+        code: cause.code, extendedCode: cause.extendedCode, message: cause.message, sql: sql,
         step: step)
     }
     return switch error {
@@ -528,15 +539,25 @@ final class ReadLimit: Sendable {
     }
   }
 
+  /// The answer of `own`, a statement of the package's run inside the call of `sql`, a caller's: a failure names `sql`.
+  func answerOfOwn(_ own: String, inCallOf sql: String) throws(SQLiteError) -> [String] {
+    do throws(SQLiteError) {
+      return try answerOfOwn(own)
+    } catch {
+      throw Self.naming(.statement, sql: sql, in: error)
+    }
+  }
+
   private func answerOfOwn(_ sql: String) throws(SQLiteError) -> [String] {
     try steppingOwn(sql) { statement throws(SQLiteError) in
       let code = statement.step()
       // a PRAGMA that answers nothing is the package's mistake, not SQLite's failure
       guard code == SQLITE_ROW || code == SQLITE_DONE else { throw failure(code, for: sql) }
       guard code == SQLITE_ROW else { preconditionFailure("\(sql) gave no answer") }
-      return (0..<statement.columnCount).map {
-        guard let text = statement.text(at: $0) else {
-          preconditionFailure("\(sql) answered NULL")
+      return try (0..<statement.columnCount).map { column throws(SQLiteError) in
+        precondition(!statement.isNull(at: column), "\(sql) answered NULL")
+        guard let text = statement.text(at: column) else {
+          throw failure(SQLITE_NOMEM, for: sql)
         }
         return text
       }
@@ -565,9 +586,10 @@ final class ReadLimit: Sendable {
   }
 
   func foreignKeyViolations() throws(SQLiteError) -> [SQLiteForeignKeyViolation] {
-    // ordered: SQLite checks the tables in the order its hash of their names gives
+    // ordered: SQLite checks the tables in the order its hash of their names gives; as bytes, so that a name that is
+    // not UTF-8, which another program gave, is told with its broken characters replaced and not refused
     let sql =
-      "SELECT \"table\", \"rowid\", \"parent\" FROM pragma_foreign_key_check ORDER BY \"table\", \"rowid\" LIMIT \(SQLiteForeignKeyViolation.listLimit)"
+      "SELECT CAST(\"table\" AS BLOB) AS \"table\", \"rowid\", CAST(\"parent\" AS BLOB) AS \"parent\" FROM pragma_foreign_key_check ORDER BY \"table\", \"rowid\" LIMIT \(SQLiteForeignKeyViolation.listLimit)"
     do throws(SQLiteError) {
       return try rows(
         sql, binding: [], pieces: [sql], readOnly: false, atMostOne: false,
@@ -575,7 +597,9 @@ final class ReadLimit: Sendable {
       ).map {
         row throws(SQLiteError) in
         SQLiteForeignKeyViolation(
-          table: try row["table"], rowID: try row["rowid"], parent: try row["parent"])
+          table: String(decoding: try row["table"] as Data, as: UTF8.self),
+          rowID: try row["rowid"],
+          parent: String(decoding: try row["parent"] as Data, as: UTF8.self))
       }
     } catch {
       throw Self.naming(.foreignKeyCheck, in: error)
@@ -591,9 +615,10 @@ final class ReadLimit: Sendable {
     throws(SQLiteError) -> Executed
   {
     let before = unsafe sqlite3_total_changes64(handle)
-    let (statement, makesSchema) = try statement(for: sql, pieces: pieces)
+    let parsed = try keptStatement(for: sql, pieces: pieces)
+    let statement = parsed.statement
     defer { statement.resetAndClearBindings() }
-    guard statement.columnCount == 0 else {
+    guard !parsed.returnsRows else {
       throw .wrongCall(sql: sql, returnsRows: true)
     }
     try bind(binds, to: statement, sql: sql)
@@ -601,13 +626,9 @@ final class ReadLimit: Sendable {
     guard code == SQLITE_DONE else { throw failure(code, for: sql) }
     // written `temp.name` with no TEMP, a table, a view or a trigger is made temporary and the authorizer is told
     // of an ordinary one: what the statement left in the temporary schema shows it
-    if makesSchema {
-      let temporary = "SELECT 1 AS \"made\" FROM sqlite_temp_schema LIMIT 1"
-      let found = try rows(
-        temporary, binding: [], pieces: [temporary], readOnly: false,
-        atMostOne: false,
-        oneColumn: true)
-      if !found.isEmpty { return .madeTemporary }
+    if parsed.makesSchema {
+      let found = try answerOfOwn("SELECT count(*) FROM sqlite_temp_schema", inCallOf: sql)
+      if found[0] != "0" { return .madeTemporary }
     }
     // SQLite's count stays an earlier statement's after one that is no INSERT, UPDATE or DELETE: such a one leaves
     // the total as it was
@@ -623,14 +644,21 @@ final class ReadLimit: Sendable {
     atMostOne: Bool,
     oneColumn: Bool
   ) throws(SQLiteError) -> [SQLiteRow] {
-    let statement = try statement(for: sql, pieces: pieces).statement
+    let parsed: Parsed
+    do throws(SQLiteError) {
+      parsed = try keptStatement(for: sql, pieces: pieces)
+    } catch {
+      guard let named else { throw error }
+      throw Self.naming(.statement, sql: named, in: error)
+    }
+    let statement = parsed.statement
     let sql = named ?? sql
     defer { statement.resetAndClearBindings() }
     // SQLite calls the EXPLAIN of a write a write, though it runs nothing of it
     if readOnly && statement.writes && !statement.isExplain {
       throw .writeInRead(sql: sql)
     }
-    guard statement.columnCount > 0 else {
+    guard parsed.returnsRows else {
       throw .wrongCall(sql: sql, returnsRows: false)
     }
     if oneColumn && statement.columnCount != 1 {
@@ -654,10 +682,11 @@ final class ReadLimit: Sendable {
       columns = shared
       var values: [SQLiteValue] = []
       for (i, name) in shared.names.enumerated() {
-        guard let value = statement.value(at: Int32(i)) else {
-          throw .notUTF8(column: name, sql: sql)
+        switch statement.value(at: Int32(i)) {
+        case .value(let value): values.append(value)
+        case .notUTF8: throw .notUTF8(column: name, sql: sql)
+        case .outOfMemory: throw failure(SQLITE_NOMEM, for: sql)
         }
-        values.append(value)
       }
       rows.append(SQLiteRow(columns: shared, values: values))
     }
@@ -688,8 +717,8 @@ final class ReadLimit: Sendable {
         }
         return .success(
           Parsed(
-            statement: statement, makesSchema: report.makesSchema, firstWrite: report.firstWrite,
-            length: length))
+            statement: statement, makesSchema: report.makesSchema, altersTable: report.altersTable,
+            firstWrite: report.firstWrite, length: length))
       }
     return try prepared.get()
   }
@@ -710,9 +739,9 @@ final class ReadLimit: Sendable {
   func check(_ sql: String, pieces: [String]) throws(SQLiteError) -> [String] {
     // never a kept statement: SQLite parses one of those again only when it is stepped, so a column renamed since
     // would pass
-    let statement = try makeStatement(sql, pieces: pieces).statement
-    defer { unsafe statement.finalize() }
-    return statement.columnNames
+    let parsed = try makeStatement(sql, pieces: pieces)
+    defer { unsafe parsed.statement.finalize() }
+    return parsed.returnsRows ? parsed.statement.columnNames : []
   }
 
   private func checkParameters(of statement: Statement, sql: String, valueCount: Int)

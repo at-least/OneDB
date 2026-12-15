@@ -22,6 +22,6 @@ try await db.write { tx in
   for _ in 0..<200 {
     try tx.execute("INSERT INTO \"t\" (\"mark\", \"data\") VALUES ('half', randomblob(65536))")
   }
-  FileHandle.standardOutput.write(Data("inside\n".utf8))
+  FileHandle.standardOutput.write(Data("inside the second write transaction\n".utf8))
   while true { pause() }
 }
