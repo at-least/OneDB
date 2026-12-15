@@ -22,7 +22,7 @@ import Testing
       await #expect(throws: CancellationError.self) {
         try await db.read { _ in throw CancellationError() }
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
     }
   }
 

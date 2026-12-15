@@ -103,14 +103,14 @@ import Testing
         defer { ended.signal() }
         try await db.read(within: limit) { _ in ran.add() }
       }
-      try await offPool(ended)
+      try await waitOffPool(for: ended)
       await #expect(throws: SQLiteError.timedOut(sql: nil, limit: limit)) {
         try await waiting.value
       }
       for latch in held { latch.release() }
       for holder in holders { try await holder.value }
       // a read after them: had the refused one stayed queued, it ran before this one
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
       #expect(ran.now == 0, "the refused read's body ran \(ran.now) times, want 0")
     }
   }

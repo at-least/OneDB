@@ -47,7 +47,7 @@ private enum Caller {
           _ = try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
         }
       }
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
     }
   }
 
@@ -59,7 +59,7 @@ private enum Caller {
           _ = try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
         }.value
       }
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
     }
   }
 
@@ -75,11 +75,11 @@ private enum Caller {
       }
       try await latch.waitEntered()
       // the write is held until this read has returned: a read that waited for it would end both by `patience`
-      let seen = try await count(db)
+      let seen = try await rowCountOfT(in: db)
       latch.release()
       try await write.value
       #expect(seen == 0, "the read saw \(seen) rows of a write not committed")
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
     }
   }
 }

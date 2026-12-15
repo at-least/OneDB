@@ -25,7 +25,7 @@ import Testing
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
       latch.release()
       #expect(try await read.value == [afterFirstSelect ? 0 : nil, 0])
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
     }
   }
 
@@ -43,12 +43,12 @@ import Testing
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
         }
       }
-      try await offPool(started)
+      try await waitOffPool(for: started)
       task.cancel()
       go.signal()
       await #expect(throws: CancellationError.self) { try await task.value }
       #expect(ran.now == 0)
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
     }
   }
 
@@ -69,9 +69,9 @@ import Testing
       latch.release()
       #expect(
         try await task.value == "done", "a write that committed is reported, never as cancelled")
-      #expect(try await count(db) == 2)
+      #expect(try await rowCountOfT(in: db) == 2)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
-      #expect(try await count(db) == 3)
+      #expect(try await rowCountOfT(in: db) == 3)
     }
   }
 
@@ -82,7 +82,7 @@ import Testing
         try await db.write { _ in throw CancellationError() }
       }
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
     }
   }
 
@@ -136,7 +136,7 @@ import Testing
           try tx.execute(next)
         }
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
     }
   }
 
@@ -154,7 +154,7 @@ import Testing
           do { try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (9)") } catch {}
         }
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
     }
   }
 
@@ -162,7 +162,7 @@ import Testing
     try await withScratch { folder in
       let db = try await family(folder)
       try await db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: true) }
-      #expect(try await children(db) == [10])
+      #expect(try await childIDs(in: db) == [10])
       let refused = await #expect(throws: SQLiteError.self) {
         try await db.write { tx in
           try tx.execute("INSERT INTO \"children\" (\"id\", \"parent\") VALUES (11, 2)")
@@ -175,7 +175,7 @@ import Testing
         )
       }
       try await db.write { tx in try tx.execute("DELETE FROM \"parents\" WHERE \"id\" = 1") }
-      #expect(try await children(db) == [])
+      #expect(try await childIDs(in: db) == [])
     }
   }
 
@@ -185,7 +185,7 @@ import Testing
       try await db.write { tx in
         try rebuildParents(tx, copying: true)
       }
-      #expect(try await children(db) == [])
+      #expect(try await childIDs(in: db) == [])
     }
   }
 
@@ -243,7 +243,7 @@ import Testing
       try await filled.write { tx in try tx.execute("DELETE FROM \"big\" WHERE \"id\" > 3") }
       await filled.close()
       #expect(try size() > 1_000_000)
-      let db = try await freshDatabase(folder)
+      let db = try SQLiteDatabase(path: path, file: .mustExist)
       let refused = await #expect(throws: SQLiteError.self) {
         try await db.write { tx in try tx.execute("VACUUM") }
       }
@@ -293,7 +293,7 @@ import Testing
       #expect(throws: SQLiteError.transactionEnded) {
         try unsafe kept?.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
     }
   }
 }

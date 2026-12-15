@@ -15,28 +15,42 @@ public func withScratch<T>(_ body: (URL) async throws -> T) async throws -> T {
 }
 
 public func freshDatabase(_ folder: URL) async throws -> SQLiteDatabase {
-  let db = try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .madeIfMissing)
+  let db = try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .mustBeNew)
   try await db.write { tx in
-    try tx.execute("CREATE TABLE IF NOT EXISTS \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+    try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
   }
   return db
 }
 
-public func count(_ db: SQLiteDatabase) async throws -> Int64 {
-  try await db.read { tx in try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"] ?? -1 }
+public func rowCountOfT(in db: SQLiteDatabase, file: String = #fileID, line: Int = #line)
+  async throws -> Int64
+{
+  let rows: Int64? = try await db.read { tx in
+    try tx.row("SELECT count(*) AS \"n\" FROM \"t\"")?["n"]
+  }
+  guard let rows else {
+    throw TestSupportFailure(
+      "rowCountOfT(in:), called at \(file):\(line), got no number from SELECT count(*) AS \"n\" FROM \"t\", wanted the one row SQLite always gives for it: "
+        + "look at how OneDB's tx.row reads a row, in Sources/OneDB/Database.swift and Sources/OneDB/Row.swift"
+    )
+  }
+  return rows
 }
 
-/// Runs far past any test's limit, yet ends: a limit that stops nothing fails its test and blocks no thread for good.
+/// A statement that counts to 100,000,000. It runs far past any test's limit, yet ends: a limit that stops nothing
+/// fails its test and blocks no thread for good.
 public let longCount: SQL =
   "WITH RECURSIVE \"c\" (\"n\") AS (SELECT 1 UNION ALL SELECT \"n\" + 1 FROM \"c\" WHERE \"n\" < 100000000) SELECT count(*) AS \"n\" FROM \"c\""
 
+/// The longest a wait of this file lasts before it throws `NeverHappened`.
 public let patience = DispatchTimeInterval.seconds(20)
 
 public func waitFor(
-  _ semaphore: DispatchSemaphore, file: String = #fileID, line: Int = #line
+  _ semaphore: DispatchSemaphore, awaiting event: String = "a signal of the semaphore",
+  file: String = #fileID, line: Int = #line
 ) throws {
   if semaphore.wait(timeout: .now() + patience) != .success {
-    throw NeverHappened(file: file, line: line)
+    throw NeverHappened(event, file: file, line: line)
   }
 }
 
@@ -48,44 +62,64 @@ public final class Latch: Sendable {
 
   public func hold(file: String = #fileID, line: Int = #line) throws {
     entered.signal()
-    try waitFor(released, file: file, line: line)
+    try waitFor(released, awaiting: "release() of the Latch held here", file: file, line: line)
   }
 
   public func waitEntered(file: String = #fileID, line: Int = #line) async throws {
-    try await offPool(entered, file: file, line: line)
+    try await waitOffPool(
+      for: entered, awaiting: "a call of hold() on this Latch", file: file, line: line)
   }
 
   public func release() { released.signal() }
 }
 
-/// Carries its own file and line: a test's thrown error is reported with no line of its own.
+/// Thrown by a wait whose time ran out before what it waited for. Carries its own file and line: a
+/// test's thrown error is reported with no line of its own.
 public struct NeverHappened: Error, CustomStringConvertible {
+  public let event: String
+  public let waited: DispatchTimeInterval
   public let file: String
   public let line: Int
-  public init(file: String = #fileID, line: Int = #line) {
+  public init(
+    _ event: String, waited: DispatchTimeInterval = patience, file: String = #fileID,
+    line: Int = #line
+  ) {
+    self.event = event
+    self.waited = waited
     self.file = file
     self.line = line
   }
-  public var description: String { "the wait at \(file):\(line) ran out of patience" }
+  public var description: String {
+    "the wait at \(file):\(line) waited \(waited) for \(event), which did not happen: the fix cannot be known from here; "
+      + "look at the code that should make it happen, whether it ran, threw or is itself blocked"
+  }
+}
+
+/// Thrown when a helper of this file cannot give what it is for. `description` is the whole of what it says.
+public struct TestSupportFailure: Error, CustomStringConvertible {
+  public let description: String
+  public init(_ description: String) { self.description = description }
 }
 
 public func until(_ happened: () -> Bool, file: String = #fileID, line: Int = #line) async throws {
   let deadline = DispatchTime.now() + patience
   while !happened() {
-    if DispatchTime.now() > deadline { throw NeverHappened(file: file, line: line) }
+    if DispatchTime.now() > deadline {
+      throw NeverHappened("the condition given to until to be true", file: file, line: line)
+    }
     await Task.yield()
   }
 }
 
 public func until(
-  _ happened: () -> Bool, after step: () async throws -> Void, file: String = #fileID,
-  line: Int = #line
+  _ happened: () -> Bool, after step: () async throws -> Void,
+  awaiting event: String, file: String = #fileID, line: Int = #line
 ) async throws {
   let deadline = DispatchTime.now() + patience
   while true {
     try await step()
     if happened() { return }
-    if DispatchTime.now() > deadline { throw NeverHappened(file: file, line: line) }
+    if DispatchTime.now() > deadline { throw NeverHappened(event, file: file, line: line) }
     await Task.yield()
   }
 }
@@ -98,16 +132,23 @@ public func untilCloseBegan(
     { refusals.now > 0 },
     after: {
       do { try await call() } catch SQLiteError.closed { refusals.add() }
-    }, file: file, line: line)
+    },
+    awaiting:
+      "the call given to untilCloseBegan to throw SQLiteError.closed, as it does once close() began",
+    file: file, line: line)
 }
 
-public func offPool(
-  _ semaphore: DispatchSemaphore, file: String = #fileID, line: Int = #line
+public func waitOffPool(
+  for semaphore: DispatchSemaphore, awaiting event: String = "a signal of the semaphore",
+  file: String = #fileID, line: Int = #line
 ) async throws {
   try await withCheckedThrowingContinuation {
     (continuation: CheckedContinuation<Void, any Error>) in
     DispatchQueue.global().async {
-      continuation.resume(with: Result { try waitFor(semaphore, file: file, line: line) })
+      continuation.resume(
+        with: Result {
+          try waitFor(semaphore, awaiting: event, file: file, line: line)
+        })
     }
   }
 }
@@ -180,7 +221,7 @@ public func rebuildParents(_ tx: SQLiteWriteTx, copying: Bool) throws {
   try tx.execute("ALTER TABLE \"parents_new\" RENAME TO \"parents\"")
 }
 
-public func children(_ db: SQLiteDatabase) async throws -> [Int64] {
+public func childIDs(in db: SQLiteDatabase) async throws -> [Int64] {
   try await db.read { tx in
     try tx.rows("SELECT \"id\" FROM \"children\" ORDER BY \"id\"").map { try $0["id"] }
   }
@@ -193,14 +234,25 @@ public struct GoldenDate: Sendable {
 }
 
 public func goldenDates() throws -> [GoldenDate] {
+  let file = "Tests/TestSupport/Goldens/grdb-dates.tsv"
+  let restore =
+    "restore it with git checkout HEAD -- \(file), or from the commit that last held it whole (git log -- \(file)), then run swift build --build-tests"
   guard let url = Bundle.module.url(forResource: "Goldens/grdb-dates", withExtension: "tsv") else {
-    throw CocoaError(.fileNoSuchFile)
+    throw TestSupportFailure(
+      "goldenDates() found no Goldens/grdb-dates.tsv in \(Bundle.module.bundlePath), wanted the copy the build makes of \(file): "
+        + restore)
   }
-  return try String(contentsOf: url, encoding: .utf8).split(separator: "\n").map { line in
+  return try String(contentsOf: url, encoding: .utf8).split(
+    separator: "\n", omittingEmptySubsequences: false
+  ).enumerated().filter { !$0.element.isEmpty }.map { index, line in
     let fields = line.split(separator: "\t").map(String.init)
     guard fields.count == 3, let bits = UInt64(fields[0], radix: 16),
       let back = UInt64(fields[2], radix: 16)
-    else { throw CocoaError(.fileReadCorruptFile) }
+    else {
+      throw TestSupportFailure(
+        "\(file):\(index + 1): found \"\(line)\", wanted three fields parted by tabs: a date's seconds since 2001 as the hexadecimal bits of a Double, "
+          + "the text stored for it, and the bits of the date read back from that text: \(restore)")
+    }
     return GoldenDate(
       date: Date(timeIntervalSinceReferenceDate: Double(bitPattern: bits)), text: fields[1],
       readBack: back)

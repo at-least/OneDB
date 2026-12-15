@@ -50,7 +50,7 @@ extension TransactionTests {
       try await untilCloseBegan(refusing: { try await db.write { _ in } })
       for latch in held { latch.release() }
       for holder in holders { try await holder.value }
-      try await offPool(ended)
+      try await waitOffPool(for: ended)
       #expect(try await waiting.value == 1, "the rows the read called before close() found")
       await closing.value
     }
@@ -75,11 +75,11 @@ extension TransactionTests {
       await order.allCalled()
       waiting.cancel()
       // the caller is told at once, while the write before it is still under way
-      try await offPool(ended)
+      try await waitOffPool(for: ended)
       await #expect(throws: CancellationError.self) { try await waiting.value }
       first.release()
       try await holder.value
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
       #expect(ran.now == 0, "the cancelled write's body ran \(ran.now) times, want 0")
     }
   }
@@ -103,12 +103,12 @@ extension TransactionTests {
       await order.allCalled()
       waiting.cancel()
       // the caller is told at once, while every reader is still held
-      try await offPool(ended)
+      try await waitOffPool(for: ended)
       await #expect(throws: CancellationError.self) { _ = try await waiting.value }
       for latch in held { latch.release() }
       for holder in holders { try await holder.value }
       // a read after them: had the cancelled one stayed queued, it ran before this one
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
       #expect(ran.now == 0, "the cancelled read's body ran \(ran.now) times, want 0")
     }
   }
@@ -160,7 +160,7 @@ extension TransactionTests {
         words
           == "the write could not start (5): database is locked; another connection, of this process or another, held this file's write lock for the whole wait of ten seconds: call again, or end that connection's transaction",
         "a write that waited out the lock says: \(words)")
-      #expect(try await count(waiting) == 0, "the busy write's row is there")
+      #expect(try await rowCountOfT(in: waiting) == 0, "the busy write's row is there")
       await waiting.close()
       await holding.close()
     }
@@ -214,7 +214,8 @@ extension TransactionTests {
       let reopened = try SQLiteDatabase(
         path: folder.appending(path: "test.db").path, file: .madeIfMissing)
       #expect(
-        try await count(reopened) == 0, "the write refused while close() waited wrote nothing")
+        try await rowCountOfT(in: reopened) == 0,
+        "the write refused while close() waited wrote nothing")
       await reopened.close()
     }
   }

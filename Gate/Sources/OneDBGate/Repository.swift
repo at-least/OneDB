@@ -90,7 +90,7 @@ public struct Repository: Sendable {
     try refuseLines(
       under: ["Tests"], holding: waitsUnbounded,
       fix:
-        "a test forces its order and bounds its wait: use TestSupport (Latch, until, offPool, waitFor), each of "
+        "a test forces its order and bounds its wait: use TestSupport (Latch, until, waitOffPool, waitFor), each of "
         + "which throws when patience runs out; a Process is waited for through its terminationHandler"
     )
   }
@@ -112,7 +112,7 @@ public struct Repository: Sendable {
       try refuseSwiftTestsOtherThan(counts, end: end, output: output)
     } catch let refused as Refused where end == .stopped(after: 300) {
       throw Refused(
-        "\(refused)\na test that waits does so through TestSupport (waitFor, until, offPool, Latch), bounded by "
+        "\(refused)\na test that waits does so through TestSupport (waitFor, until, waitOffPool, Latch), bounded by "
           + "patience")
     }
     return counts

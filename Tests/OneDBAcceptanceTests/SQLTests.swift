@@ -19,7 +19,7 @@ import Testing
         try tx.row("SELECT \"words\" FROM \"said\" WHERE \"words\" = \(hostile)")?["words"]
       }
       #expect(back == hostile)
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
     }
   }
 

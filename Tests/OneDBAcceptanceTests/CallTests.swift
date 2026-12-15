@@ -182,9 +182,9 @@ extension StatementTests {
         #expect(throws: SQLiteError.severalStatements(sql: two.text)) { try tx.prepare(two) }
         #expect(throws: SQLiteError.transactionControl(sql: "COMMIT")) { try tx.prepare("COMMIT") }
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
       _ = try await db.read { tx in try tx.prepare("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
     }
   }
 
@@ -199,7 +199,7 @@ extension StatementTests {
         let writing = try tx.prepare("INSERT INTO \"t\" (\"x\") VALUES (\(1))")
         #expect(writing == [])
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
     }
   }
 
@@ -320,7 +320,7 @@ extension StatementTests {
           return xs
         }
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
     }
   }
 
@@ -451,7 +451,7 @@ extension TransactionTests {
         return try tx.values("DELETE FROM \"t\" WHERE \"x\" = 9 RETURNING \"x\"")
       }
       #expect(deleted == [])
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
     }
   }
 }

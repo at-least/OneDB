@@ -108,7 +108,7 @@ extension TransactionTests {
       #expect(left.map(\.table) == ["children"])
       #expect(left.map(\.rowID) == [10])
       #expect(left.map(\.parent) == ["parents"])
-      #expect(try await children(db) == [10])
+      #expect(try await childIDs(in: db) == [10])
       let columns = try await db.read { tx in
         try tx.rows("SELECT \"name\" FROM pragma_table_info('parents')").map {
           try $0["name"] as String
@@ -251,7 +251,9 @@ extension FileTests {
       bytes.replaceSubrange(secondPage..<secondPage + 8, with: Data(repeating: 0xEE, count: 8))
       try bytes.write(to: path)
       let damaged = try SQLiteDatabase(path: path.path, file: .madeIfMissing)
-      let refused = await #expect(throws: SQLiteError.self) { _ = try await count(damaged) }
+      let refused = await #expect(throws: SQLiteError.self) {
+        _ = try await rowCountOfT(in: damaged)
+      }
       guard case .failed(let failure) = refused else {
         Issue.record("reading a damaged page threw \(String(describing: refused)), want .failed")
         return
@@ -269,7 +271,7 @@ extension FileTests {
       do {
         let db = try await freshDatabase(folder)
         try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
-        for _ in 0..<8 { #expect(try await count(db) == 1) }
+        for _ in 0..<8 { #expect(try await rowCountOfT(in: db) == 1) }
         #expect(openPaths().contains { $0.contains(folder.lastPathComponent) })
       }
       try await until { !openPaths().contains { $0.contains(folder.lastPathComponent) } }
@@ -282,7 +284,7 @@ extension FileTests {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
       #expect(
         try FileManager.default.contentsOfDirectory(atPath: folder.path).contains("test.db-wal"))
       await db.close()
@@ -290,8 +292,9 @@ extension FileTests {
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
       await db.close()
       #expect(
-        try await count(
-          try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .madeIfMissing))
+        try await rowCountOfT(
+          in: try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .madeIfMissing)
+        )
           == 1)
     }
   }
@@ -401,8 +404,9 @@ extension FileTests {
       await closing.value
       #expect(events.list == ["written", "closed"])
       #expect(
-        try await count(
-          try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .madeIfMissing))
+        try await rowCountOfT(
+          in: try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: .madeIfMissing)
+        )
           == 1)
     }
   }

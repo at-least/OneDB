@@ -15,7 +15,7 @@ import Testing
       }
       // written since: the stopped read's snapshot is gone too
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
     }
   }
 
@@ -30,7 +30,7 @@ import Testing
     }
     defer { done.add() }
     thread.start()
-    try await offPool(interrupted)
+    try await waitOffPool(for: interrupted)
     return try body()
   }
 

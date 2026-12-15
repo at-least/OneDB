@@ -60,9 +60,10 @@ private final class Anchor {}
     process.terminationHandler = { _ in exited.signal() }
     try process.run()
     // longer than `patience`: a compiler for each plant starts side by side
-    guard exited.wait(timeout: .now() + .seconds(180)) == .success else {
+    let limit = DispatchTimeInterval.seconds(180)
+    guard exited.wait(timeout: .now() + limit) == .success else {
       process.terminate()
-      throw NeverHappened()
+      throw NeverHappened("the end of swiftc on the source\n\(source)\n", waited: limit)
     }
     return Compiled(
       exit: process.terminationStatus, diagnostics: try String(contentsOf: log, encoding: .utf8))

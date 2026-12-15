@@ -22,7 +22,7 @@ import Testing
       let pages = try await db.pagesWritten() - pagesBefore
       #expect(pages > 10, "5000 rows took \(pages) pages")
       #expect(pages * (pageSize + 24) == (try logSize()) - sizeBefore)
-      _ = try await count(db)
+      _ = try await rowCountOfT(in: db)
       let afterARead = try await db.pagesWritten() - pagesBefore
       #expect(afterARead == pages, "a read and a count wrote \(afterARead - pages) pages")
     }

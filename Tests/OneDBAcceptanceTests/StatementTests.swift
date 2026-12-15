@@ -11,11 +11,11 @@ import Testing
       await #expect(throws: SQLiteError.severalStatements(sql: sql.text)) {
         try await db.write { tx in try tx.execute(sql) }
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
       try await db.write { tx in
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3); -- done\n /* c */ ;  ")
       }
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
     }
   }
 
@@ -30,9 +30,9 @@ import Testing
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
         }
       }
-      #expect(try await count(db) == 0, "the write's first row was rolled back with it")
+      #expect(try await rowCountOfT(in: db) == 0, "the write's first row was rolled back with it")
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
     }
   }
 
@@ -67,7 +67,7 @@ import Testing
       await #expect(throws: SQLiteError.handParameter(sql: named.text)) {
         _ = try await db.read { tx in try tx.rows(named) }
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
       let part = ":value1"
       try await db.write { tx in
         try tx.execute("CREATE TABLE \"q\" (\"c:value1\" INTEGER) STRICT")
@@ -220,7 +220,7 @@ import Testing
       await #expect(throws: SQLiteError.nulInSQL(sql: cut)) {
         try await db.write { tx in try tx.execute(SQL(trusted: cut)) }
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
     }
   }
 
@@ -234,7 +234,7 @@ import Testing
       await #expect(throws: SQLiteError.wrongCall(sql: insert.text, returnsRows: false)) {
         try await db.write { tx in _ = try tx.rows(insert) }
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
       let id: Int64 = try await db.write { tx in
         try #require(
           try tx.row("INSERT INTO \"t\" (\"x\") VALUES (5) RETURNING \"rowid\" AS \"id\""))["id"]
@@ -341,7 +341,7 @@ import Testing
         try tx.rows(SQL(trusted: "EXPLAIN INSERT INTO \"t\" (\"x\") VALUES (NULL)"))
       }
       #expect(!plan.isEmpty)
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
       do {
         _ = try await db.write { tx in
           try tx.rows(SQL(trusted: "EXPLAIN SELECT \"missing\" FROM \"t\" WHERE \"x\" = NULL"))
@@ -366,7 +366,7 @@ import Testing
       await #expect(throws: SQLiteError.writeInRead(sql: delete.text)) {
         _ = try await db.read { tx in try tx.rows(delete) }
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
     }
   }
 
@@ -454,7 +454,7 @@ import Testing
         }
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
       }
-      let got = try await count(db)
+      let got = try await rowCountOfT(in: db)
       #expect(got == 1, "the write whose body caught two refused settings left \(got) rows, want 1")
     }
   }
@@ -544,7 +544,7 @@ extension StatementTests {
       await #expect(throws: SQLiteError.writeInRead(sql: sql.text)) {
         _ = try await db.read { tx in try tx.row(sql) }
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
     }
   }
 

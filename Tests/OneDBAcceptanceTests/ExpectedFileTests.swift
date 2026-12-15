@@ -28,7 +28,7 @@ import Testing
       try await made.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
       await made.close()
       let db = try SQLiteDatabase(path: folder.appending(path: "test.db").path, file: file)
-      #expect(try await count(db) == 1)
+      #expect(try await rowCountOfT(in: db) == 1)
       await db.close()
     }
   }
@@ -57,7 +57,7 @@ import Testing
       try await db.write { tx in
         try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
       }
-      #expect(try await count(db) == 0)
+      #expect(try await rowCountOfT(in: db) == 0)
       await db.close()
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["new.db"])
     }
@@ -123,8 +123,11 @@ import Testing
     try await withScratch { folder in
       let path = folder.appending(path: "test.db").path
       try Data().write(to: URL(filePath: path))
-      let db = try await freshDatabase(folder)
-      #expect(try await count(db) == 0)
+      let db = try SQLiteDatabase(path: path, file: .madeIfMissing)
+      try await db.write { tx in
+        try tx.execute("CREATE TABLE \"t\" (\"x\" INTEGER NOT NULL) STRICT")
+      }
+      #expect(try await rowCountOfT(in: db) == 0)
       await db.close()
     }
   }
