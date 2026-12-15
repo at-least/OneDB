@@ -171,7 +171,8 @@ extension ValueTests {
         #expect(throws: SQLiteError.self) { _ = try row["c"] as Bool })
       for words in ["\(refused)", refused.localizedDescription] {
         #expect(words.contains("which does not read as Bool"), "it says: \(words)")
-        #expect(!words.contains("private") && !words.contains("8675"), "it says: \(words)")
+        #expect(!words.contains("private"), "it says: \(words)")
+        #expect(!words.contains("8675"), "it says: \(words)")
       }
       guard case .mismatch(_, _, _, let found) = refused else { return }
       #expect(found == value)

@@ -719,7 +719,8 @@ extension StatementTests {
         try tx.execute(searched)
         let afterExecute: Int64? = try tx.value("SELECT last_insert_rowid()")
         let latest: Int64? = try tx.value("SELECT max(rowid) FROM \"found\"")
-        #expect(afterExecute == latest && latest == 2)
+        #expect(afterExecute == latest)
+        #expect(latest == 2)
         #expect(
           refused?.description.contains("RETURNING") == false,
           "the words for an FTS5 table name a RETURNING of its key, which gives -1")
