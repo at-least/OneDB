@@ -43,4 +43,21 @@ import Testing
         "it says: \(refused?.description ?? "nothing")")
     }
   }
+
+  @Test(arguments: [
+    "ALTER TABLE \"t\" ADD CONSTRAINT \"small\" CHECK (\"x\" < 9)",
+    "ALTER TABLE \"t\" ALTER COLUMN \"x\" SET NOT NULL",
+    "ALTER TABLE \"t\" ADD COLUMN \"y\" INTEGER NOT NULL DEFAULT 3",
+    "ALTER TABLE \"t\" ADD COLUMN \"y\" INTEGER GENERATED ALWAYS AS (\"x\" + 1) VIRTUAL NOT NULL",
+  ])
+  func anAlterThatTheRowsAlreadyThereMeetIsRunAndLeavesThem(_ text: String) async throws {
+    try await withScratch { folder in
+      let db = try await freshDatabase(folder)
+      try await db.write { tx in
+        try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")
+        try tx.execute(SQL(trusted: text))
+      }
+      #expect(try await rowCountOfT(in: db) == 3)
+    }
+  }
 }
