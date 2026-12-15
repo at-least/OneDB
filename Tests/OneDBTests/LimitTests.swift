@@ -4,8 +4,8 @@ import Testing
 
 @testable import OneDB
 
-/// One reader, so the read after a limited one runs on its connection.
 @Suite(.timeLimit(.minutes(1))) struct LimitTests {
+  /// One reader, so the read after the limited one runs on its connection.
   @Test func aReaderStoppedAtALimitServesTheNextRead() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder, readers: 1)
@@ -30,7 +30,9 @@ import Testing
     }
     defer { done.add() }
     thread.start()
-    try await waitOffPool(for: interrupted)
+    try await waitOffPool(
+      for: interrupted,
+      awaiting: "the thread interrupting(_:while:) started to call interrupt() on its ReadLimit")
     return try body()
   }
 
@@ -50,8 +52,8 @@ import Testing
       await #expect(throws: SQLiteError.timedOut(sql: counting, limit: limit.duration)) {
         try await interrupting(limit) {
           try connection.limited(to: limit) {
-            let patienceEnds = ContinuousClock.now + .seconds(10)
-            while ContinuousClock.now < patienceEnds {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while ContinuousClock.now < deadline {
               _ = try connection.rows(
                 counting, binding: [], pieces: [counting], readOnly: true,
                 atMostOne: true,

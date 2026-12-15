@@ -1,13 +1,15 @@
 import CSQLite
 import Foundation
 
-/// SQLite keeps a file out of WAL only where it was opened without shared memory, and `Connection.init` names no
-/// VFS: so the default VFS opens `fileName` through "unix-dotfile", which has none, and every other file through
-/// "unix".
+/// A VFS (SQLite's layer over the file system) that opens `fileName` through "unix-dotfile", which has no shared
+/// memory, and every other file through "unix". SQLite keeps a file out of WAL only where it was opened without shared
+/// memory, and `Connection.init` names no VFS, so this one is made the process's default.
 enum NoSharedMemory {
   static let fileName = "no-shared-memory.db"
 
-  static let isInstalled: Bool = {
+  /// The first read registers the VFS as the default of the whole test process, for good. False where SQLite has no VFS
+  /// named "unix", or refused to register this one.
+  static let isInstalledByFirstRead: Bool = {
     guard let standard = unsafe posix else { return false }
     let byName = UnsafeMutablePointer<sqlite3_vfs>.allocate(capacity: 1)
     unsafe byName.initialize(to: standard.pointee)

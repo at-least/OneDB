@@ -18,7 +18,8 @@ import Testing
     let got = verdict(action, mode: mode)
     #expect(
       got == .allowMakingSchema,
-      "the verdict on action \(action) for \(mode) is \(got), want .allowMakingSchema")
+      "the verdict on the action numbered \(action) in sqlite3.h for \(mode) is \(got), want .allowMakingSchema"
+    )
   }
 
   @Test(arguments: [
@@ -30,7 +31,8 @@ import Testing
     let got = verdict(action, mode: .body)
     #expect(
       got == .deny(.connectionSetting),
-      "the verdict on action \(action) for a body is \(got), want .deny(.connectionSetting)")
+      "the verdict on the action numbered \(action) in sqlite3.h for a body is \(got), want .deny(.connectionSetting)"
+    )
   }
 
   @Test(arguments: [
@@ -40,6 +42,8 @@ import Testing
   func everyActionOfTheTextAfterTheFirstStatementIsDeniedAndNamesNoRefusal(_ action: Int32) {
     let got = verdict(action, mode: .tail)
     #expect(
-      got == .deny(nil), "the verdict on action \(action) for .tail is \(got), want .deny(nil)")
+      got == .deny(nil),
+      "the verdict on the action numbered \(action) in sqlite3.h for .tail is \(got), want .deny(nil)"
+    )
   }
 }

@@ -40,12 +40,13 @@ import Testing
       try await latch.waitEntered()
       // in the log after the read's snapshot: a checkpoint that copies it all waits for the read
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
-      let vacuumed = Counter()
+      let vacuumsEnded = Counter()
       let vacuum = Task {
+        // counted where it throws too: the wait below then ends, and `vacuum.value` throws what it threw
+        defer { vacuumsEnded.add() }
         try await db.vacuum()
-        vacuumed.add()
       }
-      try await until { vacuumed.now == 1 }
+      try await until { vacuumsEnded.now == 1 }
       latch.release()
       try await read.value
       try await vacuum.value

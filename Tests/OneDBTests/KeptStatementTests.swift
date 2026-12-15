@@ -48,8 +48,14 @@ import Testing
       try run(usedAgain, on: connection)
       try run("INSERT INTO \"t\" (\"x\") VALUES (-1)", on: connection)
       try run("INSERT INTO \"t\" (\"x\") VALUES (-2)", on: connection)
-      #expect(connection.keeps(usedAgain), "the statement made second and used again last went")
-      #expect(!connection.keeps(usedOnce), "the statement made third and used once stayed")
+      #expect(
+        connection.keeps(usedAgain),
+        "the connection dropped \(usedAgain), made second but used again just before the last two statements: want it kept"
+      )
+      #expect(
+        !connection.keeps(usedOnce),
+        "the connection still keeps \(usedOnce), made third and never used again: want it dropped, as the last two statements each drop the one used longest ago, the CREATE and then this"
+      )
     }
   }
 
