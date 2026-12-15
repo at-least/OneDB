@@ -10,7 +10,7 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "git@github.com:newlix/OneDB.git", exact: "0.13.0")   // product "OneDB"
+.package(url: "git@github.com:at-least/OneDB.git", exact: "0.14.0")   // product "OneDB"
 
 import OneDB
 
