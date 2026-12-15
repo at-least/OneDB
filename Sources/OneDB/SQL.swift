@@ -1,6 +1,8 @@
 public import Foundation
 
-/// Made from a `StaticString` literal, which no running program can make.
+/// A statement, or a part of one that `\(sql:)` joins into another, its values kept apart from its text. Its literal's
+/// pieces are `StaticString`s, which no running program can make: a text made at run time becomes SQL only through
+/// `init(trusted:)`, or as a quoted name through `\(identifier:)`.
 public struct SQL: Sendable, ExpressibleByStringInterpolation {
   /// Each value as `:value1`, `:value2`, …: named, so that a `?` written by hand takes a place of its own and is seen.
   public let text: String

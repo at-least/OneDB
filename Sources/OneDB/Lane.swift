@@ -64,8 +64,8 @@ final class Lane: Sendable {
       let job = Job(work)
       let timer = limit.map { limit in
         Task {
-          try await limit.pass()
-          job.refuse(limit.neverStarted)
+          try await limit.waitUntilPassed()
+          job.refuse(limit.neverStartedError)
           try await limit.interruptUntilCancelled()
         }
       }

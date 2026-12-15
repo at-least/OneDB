@@ -12,7 +12,7 @@ import Foundation
   func step() -> Int32 { unsafe sqlite3_step(pointer) }
 
   /// A statement not reset holds its connection's read of the file open.
-  func rest() {
+  func resetAndClearBindings() {
     unsafe sqlite3_reset(pointer)
     unsafe sqlite3_clear_bindings(pointer)
   }

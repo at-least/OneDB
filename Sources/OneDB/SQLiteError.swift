@@ -134,7 +134,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
         + (failure.message.hasPrefix("near \"SELECT\"") && failure.sql.contains(SQL.listOpening)
           ? "; if a list stands there, write it inside parentheses, as in IN (\\(ids))" : "")
         + (failure.message.hasPrefix("cannot VACUUM") ? "; call db.vacuum() outside any write" : "")
-        + (failure.code == 6
+        + (failure.code == SQLITE_LOCKED
           ? "; this statement cannot run inside a transaction, which every body is" : "")
     case .noStatement(let sql):
       "no statement in \(quoted(sql)): give the call one SQL statement"
@@ -225,7 +225,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .cannotOpen(let path, let failure):
       if failure.step == .openCheck {
         "cannot open \(quoted(path)): \(failure.message)"
-      } else if failure.code == 5 {
+      } else if failure.code == SQLITE_BUSY {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection holds its lock for longer than the wait of ten seconds: end the program that has the file open, or open again"
       } else {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"

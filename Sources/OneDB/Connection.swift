@@ -128,9 +128,9 @@ final class ReadLimit: Sendable {
   }
 
   var hasPassed: Bool { ContinuousClock.now >= end }
-  var neverStarted: SQLiteError { .timedOut(sql: nil, limit: duration) }
+  var neverStartedError: SQLiteError { .timedOut(sql: nil, limit: duration) }
 
-  func pass() async throws { try await Task.sleep(until: end, clock: .continuous) }
+  func waitUntilPassed() async throws { try await Task.sleep(until: end, clock: .continuous) }
 
   func begin(on connection: Connection) { running.withLock { $0 = connection } }
   /// Once it returns, no `interrupt` reaches the connection.
@@ -154,15 +154,15 @@ final class ReadLimit: Sendable {
   private let authorizer = Authorizer()
 
   static let keptLimit = 128
-  private var kept: [String: (statement: Statement, used: UInt64, makesSchema: Bool)] = [:]
-  private var used: UInt64 = 0
+  private var kept: [String: (statement: Statement, lastUse: UInt64, makesSchema: Bool)] = [:]
+  private var useCount: UInt64 = 0
   /// Apart from `kept`: prepared with transaction control allowed, which a body's `COMMIT` must never find.
   private var ownKept: [String: Statement] = [:]
   var keptCount: Int { kept.count }
   func keeps(_ sql: String) -> Bool { kept[sql] != nil }
 
   private var limit: ReadLimit?
-  private var stopped: SQLiteError?
+  private var timedOutError: SQLiteError?
 
   private static func refusedToOpen(
     _ path: String, code: Int32 = SQLITE_MISUSE, saying words: String
@@ -175,18 +175,18 @@ final class ReadLimit: Sendable {
   convenience init(writing path: String, file: SQLiteFile, busyTimeout: Duration)
     throws(SQLiteError)
   {
-    try Self.refuseNoPath(path)
+    try Self.refuseNonFilePath(path)
     // never removed where the open then fails: another process may have opened it and written by then
     if file == .mustBeNew { try Self.makeFile(at: path) }
     try self.init(path: path, writer: true, file: file, busyTimeout: busyTimeout)
   }
 
   convenience init(reading path: String, busyTimeout: Duration) throws(SQLiteError) {
-    try Self.refuseNoPath(path)
+    try Self.refuseNonFilePath(path)
     try self.init(path: path, writer: false, file: .mustExist, busyTimeout: busyTimeout)
   }
 
-  private static func refuseNoPath(_ path: String) throws(SQLiteError) {
+  private static func refuseNonFilePath(_ path: String) throws(SQLiteError) {
     // `:memory:` and the empty path would give each connection a database of its own
     guard !path.isEmpty, path != ":memory:" else {
       throw Self.refusedToOpen(
@@ -216,7 +216,7 @@ final class ReadLimit: Sendable {
   }
 
   /// SQLite takes an empty file for a database with nothing in it, and writes over a file too short to be one.
-  private func refuseNoDatabase(_ path: String, file: SQLiteFile) throws(SQLiteError) {
+  private func refuseNonDatabase(at path: String, file: SQLiteFile) throws(SQLiteError) {
     // before the pages are counted: another process making the database now has written none or its first whole
     var found = stat()
     let isEmpty = unsafe stat(path, &found) != 0 || found.st_size == 0
@@ -257,7 +257,7 @@ final class ReadLimit: Sendable {
       handle, Int32(clamping: timeout.seconds * 1000 + timeout.attoseconds / 1_000_000_000_000_000))
     do throws(SQLiteError) {
       if writer {
-        try refuseNoDatabase(path, file: file)
+        try refuseNonDatabase(at: path, file: file)
         let mode = try pragma("PRAGMA journal_mode = WAL", during: .open)
         // SQLite opens a file it may not write for reading alone, and says so only at the first write
         guard unsafe sqlite3_db_readonly(handle, "main") == 0 else {
@@ -303,40 +303,42 @@ final class ReadLimit: Sendable {
     defer {
       limit.finish()
       self.limit = nil
-      stopped = nil
+      timedOutError = nil
     }
     let value = try body()
-    if let stopped { throw stopped }
+    if let timedOutError { throw timedOutError }
     return value
   }
 
   /// SQLite forgets an interrupt between two statements: a body of many short ones is stopped here.
   func refusePastLimit(_ sql: String) throws(SQLiteError) {
-    if let stopped { throw stopped }
+    if let timedOutError { throw timedOutError }
     if let limit, limit.hasPassed { throw stop(limit, at: sql) }
   }
 
   private func stop(_ limit: ReadLimit, at sql: String) -> SQLiteError {
     let error = SQLiteError.timedOut(sql: sql, limit: limit.duration)
-    stopped = error
+    timedOutError = error
     return error
   }
 
   private func statement(for sql: String, pieces: [String]) throws(SQLiteError)
     -> (statement: Statement, makesSchema: Bool)
   {
-    used += 1
+    useCount += 1
     if let found = kept[sql] {
-      kept[sql] = (found.statement, used, found.makesSchema)
+      kept[sql] = (found.statement, useCount, found.makesSchema)
       return (found.statement, found.makesSchema)
     }
     let parsed = try makeStatement(sql, pieces: pieces)
     let (made, makesSchema) = (parsed.statement, parsed.makesSchema)
-    if kept.count >= Self.keptLimit, let oldest = kept.min(by: { $0.value.used < $1.value.used }) {
+    if kept.count >= Self.keptLimit,
+      let oldest = kept.min(by: { $0.value.lastUse < $1.value.lastUse })
+    {
       unsafe oldest.value.statement.finalize()
       kept[oldest.key] = nil
     }
-    kept[sql] = (made, used, makesSchema)
+    kept[sql] = (made, useCount, makesSchema)
     return (made, makesSchema)
   }
 
@@ -381,11 +383,12 @@ final class ReadLimit: Sendable {
       ? parsed.length - 1 : parsed.length
     // what follows a value is the last piece's, and a `;` follows every value of the one statement
     let last = Array(pieces[pieces.count - 1].utf8)
-    let kept = end - (utf8.count - last.count)
-    precondition(kept >= 0, "the statement of \(sql) ends before its last value")
+    let lastPieceEnd = end - (utf8.count - last.count)
+    precondition(lastPieceEnd >= 0, "the statement of \(sql) ends before its last value")
     var made = pieces
     made[made.count - 1] =
-      String(decoding: last.prefix(kept), as: UTF8.self) + "\nRETURNING \(rowid) AS \"rowid\""
+      String(decoding: last.prefix(lastPieceEnd), as: UTF8.self)
+      + "\nRETURNING \(rowid) AS \"rowid\""
     // the caller's statement prepared, so a refusal of this one is the RETURNING's: kept for the call
     do throws(SQLiteError) {
       _ = try statement(for: SQL.text(of: made), pieces: made)
@@ -459,7 +462,7 @@ final class ReadLimit: Sendable {
     let statement = try ownStatement(for: sql)
     authorizer.mode = .own
     defer { authorizer.mode = .body }
-    defer { statement.rest() }
+    defer { statement.resetAndClearBindings() }
     return try steps(statement)
   }
 
@@ -589,7 +592,7 @@ final class ReadLimit: Sendable {
   {
     let before = unsafe sqlite3_total_changes64(handle)
     let (statement, makesSchema) = try statement(for: sql, pieces: pieces)
-    defer { statement.rest() }
+    defer { statement.resetAndClearBindings() }
     guard statement.columnCount == 0 else {
       throw .wrongCall(sql: sql, returnsRows: true)
     }
@@ -622,7 +625,7 @@ final class ReadLimit: Sendable {
   ) throws(SQLiteError) -> [SQLiteRow] {
     let statement = try statement(for: sql, pieces: pieces).statement
     let sql = named ?? sql
-    defer { statement.rest() }
+    defer { statement.resetAndClearBindings() }
     // SQLite calls the EXPLAIN of a write a write, though it runs nothing of it
     if readOnly && statement.writes && !statement.isExplain {
       throw .writeInRead(sql: sql)

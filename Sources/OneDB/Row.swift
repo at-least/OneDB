@@ -70,11 +70,11 @@ public struct SQLiteRow: Sendable {
     try optional(at: try columns.position(of: name), named: name)
   }
 
-  func only<T: SQLiteConvertible>() throws(SQLiteError) -> T {
+  func onlyValue<T: SQLiteConvertible>() throws(SQLiteError) -> T {
     try value(at: 0, named: columns.names[0])
   }
 
-  func onlyOptional<T: SQLiteConvertible>() throws(SQLiteError) -> T? {
+  func onlyOptionalValue<T: SQLiteConvertible>() throws(SQLiteError) -> T? {
     try optional(at: 0, named: columns.names[0])
   }
 

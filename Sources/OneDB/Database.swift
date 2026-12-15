@@ -92,8 +92,9 @@ public final class SQLiteDatabase: Sendable {
     }
   }
 
-  /// Whether the file has its new size already: not while a read under way still needs the log, and then a later
-  /// write brings it. Needs free disk space of about the file's size; the `-wal` file keeps its size until `close()`.
+  /// Rebuilds the file to the size its rows need, with SQLite's VACUUM. Returns whether the file has its new size
+  /// already: not while a read under way still needs the log, and then a later write brings it. Needs free disk
+  /// space of about the file's size; the `-wal` file keeps its size until `close()`.
   @discardableResult
   public func vacuum() async throws -> Bool {
     try await writer.perform { connection in try connection.vacuum() }
@@ -155,7 +156,7 @@ public final class SQLiteDatabase: Sendable {
   ) async throws -> T {
     let limit = limit.map(ReadLimit.init)
     return try await readers.perform(within: limit) { connection in
-      if let limit, limit.hasPassed { throw limit.neverStarted }
+      if let limit, limit.hasPassed { throw limit.neverStartedError }
       try connection.control("BEGIN DEFERRED", during: .beginRead)
       let tx = SQLiteReadTx(connection, readOnly: true)
       do {
@@ -262,18 +263,18 @@ public class SQLiteReadTx {
   }
 
   private func one<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> T? {
-    try rows(sql, atMostOne: true, oneColumn: true).first?.onlyOptional()
+    try rows(sql, atMostOne: true, oneColumn: true).first?.onlyOptionalValue()
   }
 
   private func column<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> [T] {
     try rows(sql, atMostOne: false, oneColumn: true).map { row throws(SQLiteError) in
-      try row.only()
+      try row.onlyValue()
     }
   }
 
   private func optionalColumn<T: SQLiteConvertible>(_ sql: SQL) throws(SQLiteError) -> [T?] {
     try rows(sql, atMostOne: false, oneColumn: true).map { row throws(SQLiteError) in
-      try row.onlyOptional()
+      try row.onlyOptionalValue()
     }
   }
 
@@ -351,7 +352,7 @@ public final class SQLiteWriteTx: SQLiteReadTx {
     let returning = SQL(pieces: pieces, binds: sql.binds)
     let inserted = try rows(returning, named: sql.text, atMostOne: true, oneColumn: true)
     guard let row = inserted.first else { throw .nothingInserted(sql: sql.text) }
-    return try row.only()
+    return try row.onlyValue()
   }
 
   @available(
