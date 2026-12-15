@@ -12,9 +12,10 @@ extension Repository {
         {
           steps.say("\(counts.values.reduce(0, +)) tests ran and passed")
         }
-        // the script's own test; what OSV answers changes with no file changing, which gate test --all meets
+        // tests the script itself, so it runs when the script changed; OSV's answer may change while no file does,
+        // and gate test --all, which runs every step, is what meets that
         try steps.step("upstream", reads: ["scripts/upstream-check.sh"]) {
-          try upstreamCheckFindsAKnownVulnerability()
+          try refuseUpstreamCheckThatMissesAKnownVulnerability()
         }
         // said, never judged: a release newer than the one carried would fail every change, whatever it touched
         if let news = try steps.step("news", upstreamNews) {

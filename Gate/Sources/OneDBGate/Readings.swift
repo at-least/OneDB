@@ -3,9 +3,10 @@ import OneGate
 
 // What the gate reads in a file or in a program's output, given as text: no program runs here.
 
-/// The names of a manifest's targets and products and the libraries it links: on macOS's case-insensitive file system
-/// a target `Webp` builds libWebp.a among the -L folders, which `-lwebp` then finds instead of a system's libwebp.
-public func namesBuilt(manifest: String) -> [String] {
+/// The names a manifest gives (its package, targets and products) and the libraries it links, which must not differ by
+/// case alone: on macOS's case-insensitive file system a target `Webp` builds libWebp.a among the -L folders, which
+/// `-lwebp` then finds instead of a system's libwebp.
+public func namesBuiltAndLinked(manifest: String) -> [String] {
   quoted(after: #"name: ""#, in: manifest) + quoted(after: #"linkedLibrary(""#, in: manifest)
 }
 
@@ -41,7 +42,7 @@ public func lines(of text: String, file: String, holding holds: (Substring) -> B
   }
 }
 
-/// A test that needs an internal is a unit test.
+/// Whether the line imports what only a unit test may: OneDB's internals, or SQLite's C API.
 public func needsAnInternal(_ line: Substring) -> Bool {
   line.contains("@testable") || line.contains("import CSQLite")
 }
@@ -50,12 +51,14 @@ public func needsAnInternal(_ line: Substring) -> Bool {
 /// taken by version.
 public let allowedUnsafeFlags = #".unsafeFlags(["-O2"], .when(configuration: .debug))"#
 
+/// Whether the line names unsafeFlags other than `allowedUnsafeFlags`, in a comment too.
 public func holdsAnotherUnsafeFlag(_ line: Substring) -> Bool {
   line.contains("unsafeFlags") && !line.contains(allowedUnsafeFlags)
 }
 
-/// A test forces its order and bounds its wait through TestSupport.
-public func waitsUnbounded(_ line: Substring) -> Bool {
+/// Whether the line holds a sleep, or a wait that no time bounds, read by substring: a comment or a string that holds
+/// the word is taken too. A test forces its order and bounds its wait through TestSupport instead.
+public func sleepsOrWaitsUnbounded(_ line: Substring) -> Bool {
   line.contains("sleep") || line.contains(".wait()") || line.contains("waitUntilExit")
 }
 
@@ -67,8 +70,8 @@ public func notedSHA256(notice: String, file name: String) -> String? {
   }
 }
 
-/// The upstream check's own test: asked of 3.43.0, a release OSV knows affected, it ends with 1 and names
-/// CVE-2023-7104 among what OSV knows.
+/// Whether scripts/upstream-check.sh, asked of 3.43.0, a release OSV knows affected, ended with 1 and named
+/// CVE-2023-7104 among what OSV knows: the script's own test.
 public func upstreamCheckFoundTheKnown(status: Int32, output: String) -> Bool {
   status == 1
     && output.split(separator: "\n").contains {

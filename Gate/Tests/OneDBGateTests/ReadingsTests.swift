@@ -7,7 +7,7 @@ import Testing
     .target(name: "Webp"), .target(name: "OneDB"),
     linkerSettings: [.linkedLibrary("webp")]
     """#
-  let names = namesBuilt(manifest: manifest) + namesLinked(modulemap: #"link "onedb""#)
+  let names = namesBuiltAndLinked(manifest: manifest) + namesLinked(modulemap: #"link "onedb""#)
   #expect(names == ["Webp", "OneDB", "webp", "onedb"])
   #expect(caseClashes(names) == ["OneDB and onedb", "Webp and webp"])
   #expect(caseClashes(["OneDB", "OneDB", "CSQLite"]).isEmpty)
@@ -27,11 +27,11 @@ import Testing
   #expect(!holdsAnotherUnsafeFlag("  .define(\"NDEBUG\"),"))
 }
 
-@Test func unboundedWaitsAreFound() {
-  #expect(waitsUnbounded("  Thread.sleep(forTimeInterval: 1)"))
-  #expect(waitsUnbounded("  semaphore.wait()"))
-  #expect(waitsUnbounded("  process.waitUntilExit()"))
-  #expect(!waitsUnbounded("  try await waitFor { done }"))
+@Test func sleepsAndUnboundedWaitsAreFound() {
+  #expect(sleepsOrWaitsUnbounded("  Thread.sleep(forTimeInterval: 1)"))
+  #expect(sleepsOrWaitsUnbounded("  semaphore.wait()"))
+  #expect(sleepsOrWaitsUnbounded("  process.waitUntilExit()"))
+  #expect(!sleepsOrWaitsUnbounded("  try await waitFor { done }"))
 }
 
 @Test func noticeNamesEachFilesHash() {

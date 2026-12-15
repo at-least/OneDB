@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# OSV is asked by the commit of the tag version-<x.y.z> in SQLite's git mirror: SQLite's CVE records carry affected
-# commit ranges. Exit 0 when nothing is newer and none is known, 1 otherwise, 2 when a source could not be asked.
+# Says whether sqlite.org offers a newer SQLite than the release x.y.z, and which vulnerabilities OSV (osv.dev) knows
+# for it; with no x.y.z, for the release vendored, which Tests/OneDBTests/Pinned.swift names. It changes no file.
 #   scripts/upstream-check.sh [x.y.z]
+# OSV is asked by the commit of the tag version-<x.y.z> in SQLite's git mirror: SQLite's CVE records carry affected
+# commit ranges. Exit 2 when a source (sqlite.org, the mirror, OSV) gave no answer it could read, whatever the others
+# said; else 1 when a newer release is out or a vulnerability is known; else 0.
 set -euo pipefail
 folder=$(dirname "$0")
 cd "$folder/.." || exit 2
@@ -10,9 +13,10 @@ mirror=https://github.com/sqlite/sqlite
 subject=${1:+checked}
 subject=${subject:-vendored}
 version=${1:-$(sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' Tests/OneDBTests/Pinned.swift)}
-newest=$(curl -sS -m 60 https://sqlite.org/download.html |
+newest=$(curl -sS --fail -m 60 https://sqlite.org/download.html |
   sed -n 's/^PRODUCT,\([0-9.]*\),[0-9]*\/sqlite-amalgamation-[0-9]*\.zip,.*/\1/p' | head -n 1) || newest=
-commit=$(timeout 120 git ls-remote --tags --refs "$mirror" "version-$version" | cut -f 1) || commit=
+mirror_seconds=120
+commit=$(timeout "$mirror_seconds" git ls-remote --tags --refs "$mirror" "version-$version" | cut -f 1) || commit=
 known="?"
 if [[ -n $commit ]]; then
   answer=$(curl -sS --fail -m 60 -X POST https://api.osv.dev/v1/query -H 'Content-Type: application/json' \
@@ -26,19 +30,27 @@ print(" ".join(v["id"] for v in answer.get("vulns", [])))') ||
     known="?"
 fi
 
-echo "SQLite: $subject $version (mirror commit ${commit:0:12}); newest release ${newest:-unknown}"
+shown_commit=${commit:0:12}
+echo "SQLite: $subject $version (mirror commit ${shown_commit:-unknown}); newest release ${newest:-unknown}"
 failed=0
 found=0
 [[ -n $newest ]] || {
-  echo "  could not ask sqlite.org"
+  echo "  could not read the newest release from https://sqlite.org/download.html: with an error of curl's above it" \
+    "did not answer, so run this again later; with none its PRODUCT lines changed, so mend how this script reads them"
   failed=1
 }
 [[ -n $commit ]] || {
-  echo "  could not find the tag version-$version in $mirror"
+  echo "  could not find the tag version-$version in $mirror: with an error of git's above, or after $mirror_seconds s, it did" \
+    "not answer, so run this again later; otherwise it has no such tag, so give a release of SQLite's as x.y.z"
   failed=1
 }
 [[ $known != "?" ]] || {
-  echo "  could not ask OSV"
+  if [[ -n $commit ]]; then
+    echo "  could not read what OSV knows: with an error of curl's above https://api.osv.dev did not answer, so run" \
+      "this again later; with python3's alone its answer has another form, so mend how this script reads it"
+  else
+    echo "  did not ask OSV, which is asked by the commit of the tag not found"
+  fi
   failed=1
 }
 if [[ -n $newest ]] && [[ $newest != "$version" ]]; then
