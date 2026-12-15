@@ -42,7 +42,8 @@ extension StatementTests {
         }
         guard case .severalRows = several else {
           Issue.record(
-            "an insert of two rows threw \(String(describing: several)), want severalRows")
+            "tx.insert of an INSERT of two rows threw \(several.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.severalRows"
+          )
           return
         }
       }
@@ -112,7 +113,8 @@ extension StatementTests {
         }
         guard case .mismatch(column: "m", _, wanted: "String?", found: .integer(5)) = text else {
           Issue.record(
-            "an INTEGER read as a String threw \(String(describing: text)), want mismatch")
+            "tx.value of SELECT max(\"x\") AS \"m\", the INTEGER 5, read as a String? threw \(text.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.mismatch of column m, wanted String?, found .integer(5)"
+          )
           return
         }
       }
@@ -145,7 +147,8 @@ extension StatementTests {
       }
       guard case .mismatch(column: "n", _, wanted: "Int64", found: .null) = refused else {
         Issue.record(
-          "a NULL read into [Int64] threw \(String(describing: refused)), want mismatch")
+          "tx.values(\(all.text)), which holds a NULL, read as [Int64] threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.mismatch of column n, wanted Int64, found .null"
+        )
         return
       }
       await #expect(
@@ -171,7 +174,7 @@ extension StatementTests {
         }
         guard case .failed(let failure) = missing else {
           Issue.record(
-            "preparing a column the schema lacks threw \(String(describing: missing)), want .failed"
+            "tx.prepare of a SELECT of \"missing\", a column the schema lacks, threw \(missing.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
           )
           return
         }
@@ -233,7 +236,7 @@ extension StatementTests {
         let refused = #expect(throws: SQLiteError.self) { try tx.prepare(reading) }
         guard case .failed(let failure) = refused else {
           Issue.record(
-            "preparing a statement of a column renamed since threw \(String(describing: refused)), want .failed"
+            "tx.prepare(\(reading.text)), prepared once before and its column x since renamed y, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
           )
           return
         }
@@ -385,7 +388,7 @@ extension StatementTests {
       #expect(
         nul?.description.hasSuffix(
           "the NUL came in the literal, in SQL(trusted:) or in \\(identifier:): a text that may hold one is interpolated as \\(value)"
-        ) == true, "a NUL in the SQL says: \(String(describing: nul))")
+        ) == true, "a NUL in the SQL says: \(nul.map { "\($0)" } ?? "no SQLiteError")")
       let setting = await #expect(throws: SQLiteError.self) {
         try await db.write { tx in try tx.execute("PRAGMA defer_foreign_keys = ON") }
       }
@@ -415,7 +418,9 @@ extension TransactionTests {
       reading.release()
       try await read.value
       #expect(
-        !whileRead, "a read under way still needed the log, so the file waits for a later write")
+        !whileRead,
+        "db.vacuum() returned true while a read held the log, want false: the file gets its new size at a later write"
+      )
       #expect(try await db.vacuum())
     }
   }
@@ -546,7 +551,7 @@ extension StatementTests {
       }
       guard case .failed(let failure) = refused else {
         Issue.record(
-          "an unfinished INSERT given to tx.insert threw \(String(describing: refused)), want SQLite's syntax error"
+          "tx.insert(\(unfinished.text)), an unfinished INSERT, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed with SQLite's syntax error"
         )
         return
       }
@@ -566,7 +571,7 @@ extension StatementTests {
       }
       guard case .failed(let failure) = refused else {
         Issue.record(
-          "an INSERT into a table with a rowid whose SELECT names a missing column threw \(String(describing: refused)), want SQLite's no such column"
+          "tx.insert of an INSERT into t that SELECTs rowid from coded, a WITHOUT ROWID table, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed with SQLite's no such column"
         )
         return
       }
@@ -583,7 +588,9 @@ extension StatementTests {
         try await db.write { tx in try tx.insert(sql) }
       }
       guard case .constraint(let failure) = refused else {
-        Issue.record("a NULL into a NOT NULL column threw \(String(describing: refused))")
+        Issue.record(
+          "tx.insert(\(sql.text)) of a NULL into a NOT NULL column threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
+        )
         return
       }
       #expect(
@@ -695,10 +702,13 @@ extension StatementTests {
           }
           try tx.execute(sql)
           let after: Int64? = try tx.value("SELECT last_insert_rowid()")
-          #expect(after == earlier, "the stale id is what the words' second fix reads")
+          #expect(
+            after == earlier,
+            "SELECT last_insert_rowid() after tx.execute(\(sql.text)) gives another id than before it, want the earlier insert's: where it gives the row's own, the words of the refusal may name it as the fix"
+          )
           #expect(
             refused?.description.contains("last_insert_rowid") == false,
-            "the words for \(sql.text) name SELECT last_insert_rowid(), which gives \(String(describing: after)), an earlier insert's id"
+            "the words for \(sql.text) name SELECT last_insert_rowid(), which gives \(after.map { "\($0)" } ?? "NULL"), an earlier insert's id"
           )
         }
 

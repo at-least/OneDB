@@ -37,13 +37,14 @@ import Testing
       let go = DispatchSemaphore(value: 0)
       let task = Task {
         started.signal()
-        try waitFor(go)  // the cancel lands before the write is called
+        // the cancel lands before the write is called
+        try waitFor(go, awaiting: "the test to cancel this task, which then calls db.write")
         try await db.write { tx in
           ran.add()
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
         }
       }
-      try await waitOffPool(for: started)
+      try await waitOffPool(for: started, awaiting: "the task that is to call db.write to start")
       task.cancel()
       go.signal()
       await #expect(throws: CancellationError.self) { try await task.value }
@@ -100,7 +101,9 @@ import Testing
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
           try tx.execute("INSERT INTO \"c\" (\"p\") VALUES (9)")
         }
-        Issue.record("the commit of a dangling deferred reference threw nothing, want .constraint")
+        Issue.record(
+          "db.write of a row whose DEFERRED foreign key refers to no row threw nothing, want SQLiteError.constraint at its commit"
+        )
       } catch SQLiteError.constraint(let failure) {
         #expect(failure.step == .commit)
         #expect(failure.sql == "")
@@ -171,7 +174,7 @@ import Testing
       if case .constraint = refused {
       } else {
         Issue.record(
-          "the insert of a child whose parent is not there threw \(String(describing: refused)), want .constraint"
+          "the INSERT of a row in children whose parent, 2, is not there threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint: foreign keys enforced again after writeWithoutForeignKeys"
         )
       }
       try await db.write { tx in try tx.execute("DELETE FROM \"parents\" WHERE \"id\" = 1") }
@@ -218,7 +221,7 @@ import Testing
         }
         guard case .constraint = refused else {
           Issue.record(
-            "the insert of an owned row whose owner is not there threw \(String(describing: refused)), want .constraint"
+            "the INSERT of a row in owned whose owner, 9, is not there threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint: foreign keys enforced again after writeWithoutForeignKeys"
           )
           return
         }
@@ -248,7 +251,9 @@ import Testing
         try await db.write { tx in try tx.execute("VACUUM") }
       }
       #expect(refused?.description.hasSuffix("; call db.vacuum() outside any write") == true)
-      #expect(try await db.vacuum(), "no read was under way, so the file has its new size")
+      #expect(
+        try await db.vacuum(),
+        "db.vacuum() returned false with no read under way, want true: the file has its new size")
       let rebuilt = try size()
       #expect(rebuilt < 100_000, "the file still holds the deleted rows' pages: \(rebuilt) bytes")
       let kept: [Int64] = try await db.read { tx in
@@ -275,7 +280,7 @@ import Testing
       }
       guard case .failed(let failure) = refused else {
         Issue.record(
-          "the write whose reference cannot be checked threw \(String(describing: refused)), want .failed"
+          "db.writeWithoutForeignKeys of a table whose foreign key refers to a column that is not UNIQUE threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed of the foreign key check"
         )
         return
       }
@@ -310,7 +315,7 @@ extension TransactionTests {
       }
       guard case .foreignKeyViolations(let left) = refused else {
         Issue.record(
-          "the rebuild that copies no parent threw \(String(describing: refused)), want .foreignKeyViolations"
+          "db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: false) }, which leaves rows without their parent, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.foreignKeyViolations"
         )
         return
       }
@@ -339,7 +344,7 @@ extension TransactionTests {
       }
       guard case .foreignKeyViolations(let left) = refused else {
         Issue.record(
-          "the rebuild that copies no parent threw \(String(describing: refused)), want .foreignKeyViolations"
+          "db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: false) }, which leaves rows without their parent, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.foreignKeyViolations"
         )
         return
       }
@@ -365,7 +370,7 @@ extension TransactionTests {
       }
       guard case .foreignKeyViolations(let left) = refused else {
         Issue.record(
-          "the rebuild that copies no parent threw \(String(describing: refused)), want .foreignKeyViolations"
+          "db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: false) }, which leaves rows without their parent, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.foreignKeyViolations"
         )
         return
       }

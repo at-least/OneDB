@@ -110,7 +110,9 @@ import Testing
         _ = try SQLiteDatabase(path: path, file: file)
       }
       guard case .cannotOpen(path, let failure) = refused else {
-        Issue.record("opening it threw \(String(describing: refused)), want .cannotOpen")
+        Issue.record(
+          "SQLiteDatabase(path: \(path), file: .\(file)) of a file that holds \(holding.debugDescription) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
+        )
         return
       }
       #expect(failure.isNotADatabase, "the code is \(failure.code)")

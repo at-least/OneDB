@@ -13,7 +13,7 @@ import Testing
       }
       guard case .cannotOpen(path, _) = refused else {
         Issue.record(
-          "opening a path holding a NUL threw \(String(describing: refused)), want .cannotOpen with that path"
+          "SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing), a path holding a NUL, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
         return
       }

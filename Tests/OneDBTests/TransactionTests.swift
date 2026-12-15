@@ -46,7 +46,9 @@ import Testing
         defer { vacuumsEnded.add() }
         try await db.vacuum()
       }
-      try await until { vacuumsEnded.now == 1 }
+      try await until(
+        { vacuumsEnded.now == 1 },
+        awaiting: "db.vacuum() to return or throw while the read held by the latch is under way")
       latch.release()
       try await read.value
       try await vacuum.value

@@ -4,7 +4,7 @@ import TestSupport
 import Testing
 
 @Suite struct SearchTests {
-  private func searched(_ folder: URL) async throws -> SQLiteDatabase {
+  private func freshDatabaseWithNotesIndex(_ folder: URL) async throws -> SQLiteDatabase {
     let db = try await freshDatabase(folder)
     try await db.write { tx in
       try tx.execute(
@@ -32,7 +32,7 @@ import Testing
 
   @Test func anIndexKeptByTriggersFindsTheRowsThatAreThere() async throws {
     try await withScratch { folder in
-      let db = try await searched(folder)
+      let db = try await freshDatabaseWithNotesIndex(folder)
       try await db.write { tx in
         #expect(try tx.insert("INSERT INTO \"notes\" (\"title\") VALUES ('Blue whale')") == 1)
         try tx.insert("INSERT INTO \"notes\" (\"title\") VALUES ('Café bleu')")
@@ -50,15 +50,18 @@ import Testing
 
   @Test func totalChangesCountsTheRowsOfTheIndexsOwnTables() async throws {
     try await withScratch { folder in
-      let db = try await searched(folder)
-      func rowsChanged() async throws -> Int64 {
-        try await db.write { tx in try tx.value("SELECT total_changes()") ?? -1 }
+      let db = try await freshDatabaseWithNotesIndex(folder)
+      func totalChanges() async throws -> Int64 {
+        try await db.write { tx in
+          let total: Int64? = try tx.value("SELECT total_changes()")
+          return try #require(total)
+        }
       }
-      let before = try await rowsChanged()
+      let before = try await totalChanges()
       try await db.write { tx in
         _ = try tx.insert("INSERT INTO \"notes\" (\"title\") VALUES ('Blue whale')")
       }
-      let changed = try await rowsChanged() - before
+      let changed = try await totalChanges() - before
       #expect(changed > 2, "one note and its index entry changed \(changed) rows, want more")
     }
   }
@@ -68,7 +71,7 @@ import Testing
     async throws
   {
     try await withScratch { folder in
-      let db = try await searched(folder)
+      let db = try await freshDatabaseWithNotesIndex(folder)
       try await db.write { tx in
         if secure {
           try tx.execute(

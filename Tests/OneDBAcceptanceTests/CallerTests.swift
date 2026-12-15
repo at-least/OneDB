@@ -42,7 +42,7 @@ private enum Caller {
   @Test func aWriteOfACancelledCallerRunsInsideACancellationShield() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      try await cancelled {
+      try await runInCancelledTask {
         try await withTaskCancellationShield {
           _ = try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
         }
@@ -54,7 +54,7 @@ private enum Caller {
   @Test func aWriteOfACancelledCallerRunsInATaskOfItsOwn() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      try await cancelled {
+      try await runInCancelledTask {
         try await Task {
           _ = try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)") }
         }.value
@@ -84,13 +84,15 @@ private enum Caller {
   }
 }
 
-private struct NotCancelled: Error {}
-
 /// Runs `body` in a task cancelled before it starts.
-private func cancelled(_ body: @escaping @Sendable () async throws -> Void) async throws {
+private func runInCancelledTask(_ body: @escaping @Sendable () async throws -> Void) async throws {
   let task = Task {
     unsafe withUnsafeCurrentTask { unsafe $0?.cancel() }
-    guard Task.isCancelled else { throw NotCancelled() }
+    guard Task.isCancelled else {
+      throw TestSupportFailure(
+        "runInCancelledTask(_:) in CallerTests.swift cancelled its task through withUnsafeCurrentTask and Task.isCancelled is false there, wanted true, so its body was not run: "
+          + "look at what UnsafeCurrentTask.cancel() does in this toolchain")
+    }
     try await body()
   }
   try await task.value

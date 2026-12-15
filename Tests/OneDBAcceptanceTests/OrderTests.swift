@@ -50,7 +50,9 @@ extension TransactionTests {
       try await untilCloseBegan(refusing: { try await db.write { _ in } })
       for latch in held { latch.release() }
       for holder in holders { try await holder.value }
-      try await waitOffPool(for: ended)
+      try await waitOffPool(
+        for: ended,
+        awaiting: "the end of the db.read called before close(), whose readers are released")
       #expect(try await waiting.value == 1, "the rows the read called before close() found")
       await closing.value
     }
@@ -75,7 +77,8 @@ extension TransactionTests {
       await order.allCalled()
       waiting.cancel()
       // the caller is told at once, while the write before it is still under way
-      try await waitOffPool(for: ended)
+      try await waitOffPool(
+        for: ended, awaiting: "the end of the db.write cancelled while it waited its turn")
       await #expect(throws: CancellationError.self) { try await waiting.value }
       first.release()
       try await holder.value
@@ -103,7 +106,8 @@ extension TransactionTests {
       await order.allCalled()
       waiting.cancel()
       // the caller is told at once, while every reader is still held
-      try await waitOffPool(for: ended)
+      try await waitOffPool(
+        for: ended, awaiting: "the end of the db.read cancelled while it waited for a reader")
       await #expect(throws: CancellationError.self) { _ = try await waiting.value }
       for latch in held { latch.release() }
       for holder in holders { try await holder.value }
@@ -149,7 +153,7 @@ extension TransactionTests {
       try await holder.value
       guard case .busy(let failure) = refused else {
         Issue.record(
-          "a write behind another connection's write threw \(String(describing: refused)), want .busy"
+          "db.write, called while another connection's write was held for longer than the busy timeout, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.busy"
         )
         return
       }
@@ -215,7 +219,7 @@ extension TransactionTests {
         path: folder.appending(path: "test.db").path, file: .madeIfMissing)
       #expect(
         try await rowCountOfT(in: reopened) == 0,
-        "the write refused while close() waited wrote nothing")
+        "t has rows after the write refused while close() waited, want none of it written")
       await reopened.close()
     }
   }

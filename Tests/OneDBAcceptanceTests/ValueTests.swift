@@ -174,7 +174,11 @@ extension ValueTests {
         #expect(!words.contains("private"), "it says: \(words)")
         #expect(!words.contains("8675"), "it says: \(words)")
       }
-      guard case .mismatch(_, _, _, let found) = refused else { return }
+      guard case .mismatch(_, _, _, let found) = refused else {
+        Issue.record(
+          "row[\"c\"] of \(value), read as a Bool, threw \(refused), want SQLiteError.mismatch")
+        return
+      }
       #expect(found == value)
     }
   }

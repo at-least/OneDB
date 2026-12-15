@@ -30,7 +30,10 @@ import Testing
           try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
         }
       }
-      #expect(try await rowCountOfT(in: db) == 0, "the write's first row was rolled back with it")
+      #expect(
+        try await rowCountOfT(in: db) == 0,
+        "t has rows after the body that ran \(control) was refused, want none: its first row rolled back with it"
+      )
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (3)") }
       #expect(try await rowCountOfT(in: db) == 1)
     }
@@ -124,7 +127,9 @@ import Testing
         try await db.write { tx in try tx.execute(SQL(trusted: sql)) }
       }
       guard case .constraint(let failure) = refused else {
-        Issue.record("\(sql) threw \(String(describing: refused)), want .constraint")
+        Issue.record(
+          "tx.execute(\(sql)) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint with the extended code \(code)"
+        )
         return
       }
       #expect(failure.extendedCode == code)
@@ -209,7 +214,8 @@ import Testing
       #expect(
         refused?.description.contains("cannot run inside a transaction, which every body is")
           == true,
-        "\(String(describing: refused))")
+        "tx.rows(\"PRAGMA wal_checkpoint\") in a write says: \(refused.map { "\($0)" } ?? "no SQLiteError")"
+      )
     }
   }
 
@@ -346,7 +352,9 @@ import Testing
         _ = try await db.write { tx in
           try tx.rows(SQL(trusted: "EXPLAIN SELECT \"missing\" FROM \"t\" WHERE \"x\" = NULL"))
         }
-        Issue.record("the EXPLAIN of a column the schema lacks threw nothing, want .failed")
+        Issue.record(
+          "tx.rows of an EXPLAIN SELECT of \"missing\", a column the schema lacks, threw nothing, want SQLiteError.failed"
+        )
       } catch SQLiteError.failed(let failure) {
         #expect(
           failure.message
@@ -399,14 +407,15 @@ import Testing
     try await db.write { tx in try tx.execute("CREATE TABLE \"a\" (\"b\" INTEGER) STRICT") }
     #expect(
       FileManager.default.fileExists(atPath: literal),
-      "written as the file named so, mode=ro not read")
+      "no file is at \(literal) after a write to SQLiteDatabase(path: \(name), …), want one: the path taken as a file's name, never as a URI"
+    )
     for path in [":memory:", ""] {
       let refused = #expect(throws: SQLiteError.self) {
         _ = try SQLiteDatabase(path: path, file: .madeIfMissing)
       }
       guard case .cannotOpen(path, let failure) = refused else {
         Issue.record(
-          "opening the path `\(path)` threw \(String(describing: refused)), want .cannotOpen with that path"
+          "SQLiteDatabase(path: \(path.debugDescription), file: .madeIfMissing) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
         continue
       }
@@ -431,11 +440,11 @@ import Testing
           _ = try? tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
         }
       }
-      let left: [Int64] = try await db.write { tx in
+      let left: [Int64?] = try await db.write { tx in
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (2)")
         return [
-          try tx.row("SELECT count(*) AS \"n\" FROM sqlite_temp_schema")?["n"] ?? -1,
-          try tx.row("SELECT count(*) AS \"n\" FROM main.\"t\"")?["n"] ?? -1,
+          try tx.row("SELECT count(*) AS \"n\" FROM sqlite_temp_schema")?["n"],
+          try tx.row("SELECT count(*) AS \"n\" FROM main.\"t\"")?["n"],
         ]
       }
       #expect(left == [0, 1])
@@ -466,7 +475,7 @@ import Testing
       #expect(FileManager.default.createFile(atPath: path, contents: Data()))
       try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: path)
       #expect(throws: SQLiteError.self) { _ = try SQLiteDatabase(path: path, file: .madeIfMissing) }
-      #expect(openPaths().filter { $0.hasSuffix(name) } == [])
+      #expect(try openPaths().filter { $0.hasSuffix(name) } == [])
     }
   }
 
@@ -478,7 +487,7 @@ import Testing
       }
       guard case .cannotOpen(path, let failure) = refused else {
         Issue.record(
-          "opening a file in a folder that is not there threw \(String(describing: refused)), want .cannotOpen with its path"
+          "SQLiteDatabase(path: \(path), file: .madeIfMissing), whose folder is not there, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
         return
       }
@@ -529,7 +538,9 @@ extension StatementTests {
         }
       }
       guard case .constraint(let failure) = refused else {
-        Issue.record("a key inserted twice threw \(String(describing: refused)), want .constraint")
+        Issue.record(
+          "the INSERT of the PRIMARY KEY 1 twice threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
+        )
         return
       }
       #expect(failure.code == 19)

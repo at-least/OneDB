@@ -13,7 +13,10 @@ import Testing
         let size = try FileManager.default.attributesOfItem(atPath: log)[.size] as? NSNumber
         return try #require(size).int64Value
       }
-      let pageSize: Int64 = try await db.read { tx in try tx.value("PRAGMA page_size") ?? 0 }
+      let pageSize = try await db.read { tx in
+        let size: Int64? = try tx.value("PRAGMA page_size")
+        return try #require(size)
+      }
       let pagesBefore = try await db.pagesWritten()
       let sizeBefore = try logSize()
       try await db.write { tx in
@@ -39,15 +42,18 @@ import Testing
           "CREATE TRIGGER \"logged\" AFTER INSERT ON \"t\" BEGIN INSERT INTO \"log\" (\"x\") VALUES (NEW.\"x\"); END"
         )
       }
-      func rowsChanged() async throws -> Int64 {
-        try await db.write { tx in try tx.value("SELECT total_changes()") ?? -1 }
+      func totalChanges() async throws -> Int64 {
+        try await db.write { tx in
+          let total: Int64? = try tx.value("SELECT total_changes()")
+          return try #require(total)
+        }
       }
-      let before = try await rowsChanged()
+      let before = try await totalChanges()
       let pagesBefore = try await db.pagesWritten()
-      #expect(try await rowsChanged() == before)
+      #expect(try await totalChanges() == before)
       #expect(try await db.pagesWritten() == pagesBefore, "reading the count wrote pages")
       try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)") }
-      #expect(try await rowsChanged() - before == 6)
+      #expect(try await totalChanges() - before == 6)
       let ofAReader: Int64? = try await db.read { tx in try tx.value("SELECT total_changes()") }
       #expect(ofAReader == 0)
     }
@@ -59,18 +65,21 @@ import Testing
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
       let counts: [Int64] = try await db.write { tx in
-        func count() throws -> Int64 { try tx.value("SELECT total_changes()") ?? -1 }
-        var counts = [try count()]
+        func totalChanges() throws -> Int64 {
+          let total: Int64? = try tx.value("SELECT total_changes()")
+          return try #require(total)
+        }
+        var counts = [try totalChanges()]
         try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (1), (2), (3)")
-        counts.append(try count())
+        counts.append(try totalChanges())
         try tx.execute("UPDATE \"t\" SET \"x\" = \"x\"")
-        counts.append(try count())
+        counts.append(try totalChanges())
         try tx.execute("DELETE FROM \"t\" WHERE \"x\" = 9")
-        counts.append(try count())
+        counts.append(try totalChanges())
         try tx.execute("CREATE TABLE \"u\" AS SELECT \"x\" FROM \"t\"")
         try tx.execute("DROP TABLE \"u\"")
         try tx.execute("PRAGMA user_version = 7")
-        counts.append(try count())
+        counts.append(try totalChanges())
         return counts
       }
       let added = zip(counts.dropFirst(), counts).map { $0 - $1 }

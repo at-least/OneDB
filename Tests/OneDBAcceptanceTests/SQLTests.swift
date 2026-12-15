@@ -97,7 +97,7 @@ import Testing
         }
         guard case .constraint(let failure) = refused else {
           Issue.record(
-            "a REAL 2.5 written to a STRICT INTEGER column threw \(String(describing: refused)), want .constraint"
+            "the INSERT of 2.5 into an INTEGER column of a STRICT table threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.constraint"
           )
           return
         }
@@ -138,7 +138,7 @@ import Testing
         ).map { try $0["x"] }
         let literal: Int64? = try tx.row(
           "SELECT \"x\" FROM \"t\" WHERE \"x\" = \(literal: Int64.min)")?["x"]
-        return [listed, [literal ?? 0]]
+        return [listed, [try #require(literal)]]
       }
       #expect(found == [ends, [Int64.min]])
     }
@@ -192,7 +192,9 @@ import Testing
         _ = try await db.read { tx in try tx.rows(called) }
       }
       guard case .failed = refused else {
-        Issue.record("\(called.text) threw \(String(describing: refused)), want .failed")
+        Issue.record(
+          "tx.rows(\(called.text)) threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
+        )
         return
       }
       let dollar: SQL = "SELECT \(3)$x AS \"n\""

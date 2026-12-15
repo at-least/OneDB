@@ -46,7 +46,7 @@ public let longCount: SQL =
 public let patience = DispatchTimeInterval.seconds(20)
 
 public func waitFor(
-  _ semaphore: DispatchSemaphore, awaiting event: String = "a signal of the semaphore",
+  _ semaphore: DispatchSemaphore, awaiting event: String,
   file: String = #fileID, line: Int = #line
 ) throws {
   if semaphore.wait(timeout: .now() + patience) != .success {
@@ -101,12 +101,12 @@ public struct TestSupportFailure: Error, CustomStringConvertible {
   public init(_ description: String) { self.description = description }
 }
 
-public func until(_ happened: () -> Bool, file: String = #fileID, line: Int = #line) async throws {
+public func until(
+  _ happened: () throws -> Bool, awaiting event: String, file: String = #fileID, line: Int = #line
+) async throws {
   let deadline = DispatchTime.now() + patience
-  while !happened() {
-    if DispatchTime.now() > deadline {
-      throw NeverHappened("the condition given to until to be true", file: file, line: line)
-    }
+  while try !happened() {
+    if DispatchTime.now() > deadline { throw NeverHappened(event, file: file, line: line) }
     await Task.yield()
   }
 }
@@ -139,7 +139,7 @@ public func untilCloseBegan(
 }
 
 public func waitOffPool(
-  for semaphore: DispatchSemaphore, awaiting event: String = "a signal of the semaphore",
+  for semaphore: DispatchSemaphore, awaiting event: String,
   file: String = #fileID, line: Int = #line
 ) async throws {
   try await withCheckedThrowingContinuation {
@@ -183,7 +183,9 @@ public final class Counter: Sendable {
   public var now: Int { value.withLock { $0 } }
 }
 
-public func openPaths() -> [String] {
+/// The paths of the files this process holds open. Throws where they cannot be listed, as an empty list would say that
+/// none is open.
+public func openPaths(file: String = #fileID, line: Int = #line) throws -> [String] {
   #if canImport(Darwin)
     return (0..<getdtablesize()).compactMap { descriptor in
       var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
@@ -192,7 +194,17 @@ public func openPaths() -> [String] {
     }
   #else
     let folder = "/proc/self/fd/"
-    return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).compactMap {
+    let descriptors: [String]
+    do {
+      descriptors = try FileManager.default.contentsOfDirectory(atPath: folder)
+    } catch {
+      throw TestSupportFailure(
+        "openPaths(), called at \(file):\(line), could not list \(folder): \(error); wanted one entry there for each file this process holds open: "
+          + "the fix cannot be known from here; look whether /proc is mounted where the tests run, and how many files this process holds open"
+      )
+    }
+    return descriptors.compactMap {
+      // nil: a descriptor closed since the listing
       try? FileManager.default.destinationOfSymbolicLink(atPath: folder + $0)
     }
   #endif

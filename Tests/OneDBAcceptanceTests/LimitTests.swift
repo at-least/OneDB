@@ -31,7 +31,7 @@ import Testing
       }
       guard case .timedOut(sql: .some, limit: limit) = stopped else {
         Issue.record(
-          "short statements past the limit threw \(String(describing: stopped)), want timedOut at one of them"
+          "db.read(within: \(limit)) of a body that runs short statements for three times as long threw \(stopped.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.timedOut with that limit and the sql of one of them"
         )
         return
       }
@@ -70,8 +70,8 @@ import Testing
       let late: SQL = "SELECT 1 AS \"x\""
       await #expect(throws: SQLiteError.timedOut(sql: late.text, limit: limit)) {
         try await db.read(within: limit) { tx in
-          let limitPassed = ContinuousClock.now + limit
-          while ContinuousClock.now < limitPassed {}
+          let deadline = ContinuousClock.now + limit
+          while ContinuousClock.now < deadline {}
           return try tx.rows(late).count
         }
       }
@@ -83,8 +83,8 @@ import Testing
       let db = try await freshDatabase(folder)
       let found = try await db.read(within: limit) { tx in
         let rows = try tx.rows("SELECT 1 AS \"x\"").count
-        let limitPassed = ContinuousClock.now + limit
-        while ContinuousClock.now < limitPassed {}
+        let deadline = ContinuousClock.now + limit
+        while ContinuousClock.now < deadline {}
         return rows
       }
       #expect(found == 1)
@@ -103,7 +103,9 @@ import Testing
         defer { ended.signal() }
         try await db.read(within: limit) { _ in ran.add() }
       }
-      try await waitOffPool(for: ended)
+      try await waitOffPool(
+        for: ended,
+        awaiting: "the end of db.read(within: \(limit)) called while all four readers are held")
       await #expect(throws: SQLiteError.timedOut(sql: nil, limit: limit)) {
         try await waiting.value
       }

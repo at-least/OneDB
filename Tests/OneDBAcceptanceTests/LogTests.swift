@@ -88,7 +88,7 @@ extension FileTests {
         }
       }
       await db.close()
-      let open = openPaths().filter { $0.contains(folder.lastPathComponent) }
+      let open = try openPaths().filter { $0.contains(folder.lastPathComponent) }
       #expect(open == [], "after \(what) and close() these files are still open: \(open)")
     }
   }

@@ -38,18 +38,35 @@ extension ValueTests {
       let db = try await freshDatabase(folder)
       let goldens = try goldenDates()
       #expect(goldens.count == 9009)
-      let wrong = try await db.read { tx in
+      let (wrong, firstWrong) = try await db.read { tx in
         var written = 0
         var read = 0
+        var firstWrong = "none"
         for golden in goldens {
           let stored: String? = try tx.row("SELECT \(golden.date) AS \"at\"")?["at"]
-          if stored != golden.text { written += 1 }
+          if stored != golden.text {
+            if written + read == 0 {
+              firstWrong =
+                "the Date \(golden.date.timeIntervalSinceReferenceDate) s since 2001 is stored as \(stored ?? "NULL"), want \(golden.text)"
+            }
+            written += 1
+          }
           let back: Date? = try tx.row("SELECT \(golden.text) AS \"at\"")?["at"]
-          if back?.timeIntervalSinceReferenceDate.bitPattern != golden.readBack { read += 1 }
+          if back?.timeIntervalSinceReferenceDate.bitPattern != golden.readBack {
+            if written + read == 0 {
+              let seconds = back.map { "\($0.timeIntervalSinceReferenceDate)" } ?? "NULL"
+              firstWrong =
+                "\(golden.text) is read back as \(seconds) s since 2001, want \(Double(bitPattern: golden.readBack))"
+            }
+            read += 1
+          }
         }
-        return [written, read]
+        return ([written, read], firstWrong)
       }
-      #expect(wrong == [0, 0], "instants stored, and texts read back, otherwise than GRDB")
+      #expect(
+        wrong == [0, 0],
+        "[instants stored, texts read back] otherwise than GRDB does: \(wrong), want none; the first: \(firstWrong)"
+      )
     }
   }
 
@@ -85,7 +102,8 @@ extension ValueTests {
         if case .mismatch = refused {
         } else {
           Issue.record(
-            "reading \(text) as a Date threw \(String(describing: refused)), want .mismatch")
+            "row[\"at\"] of the text \(text), read as a Date, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.mismatch"
+          )
         }
       }
     }
@@ -101,7 +119,7 @@ extension TransactionTests {
       }
       guard case .foreignKeyViolations(let left) = refused else {
         Issue.record(
-          "the rebuild that copies no parent threw \(String(describing: refused)), want .foreignKeyViolations"
+          "db.writeWithoutForeignKeys { tx in try rebuildParents(tx, copying: false) }, which leaves a child without its parent, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.foreignKeyViolations"
         )
         return
       }
@@ -114,7 +132,10 @@ extension TransactionTests {
           try $0["name"] as String
         }
       }
-      #expect(columns == ["id"], "the rebuild was rolled back whole")
+      #expect(
+        columns == ["id"],
+        "parents has the columns \(columns) after the refused rebuild, want [\"id\"]: the rebuild rolled back whole"
+      )
     }
   }
 }
@@ -157,7 +178,10 @@ extension StatementTests {
           "\(keys ?? -1) \(locking ?? "") \(timeout ?? -1) \(journal ?? "") \(readOnly ?? -1) \(attached) \(temporary) \(version ?? -1) \(deferred ?? -1)"
       }
       // reading sqlite_temp_schema is what lists "temp"
-      #expect(after == "1 normal 10000 wal 0 [\"main\", \"temp\"] 0 0 0")
+      #expect(
+        after == "1 normal 10000 wal 0 [\"main\", \"temp\"] 0 0 0",
+        "after the refused \(setting) the writer's connection has \(after): in order foreign_keys, locking_mode, busy_timeout, journal_mode, query_only, the attached databases, the count of temporary objects, temp.user_version and defer_foreign_keys, where -1 or an empty text is a PRAGMA that gave no value"
+      )
     }
   }
 }
@@ -209,13 +233,14 @@ extension FileTests {
       }
       guard case .cannotOpen(path, let failure) = refused else {
         Issue.record(
-          "opening a read-only file threw \(String(describing: refused)), want cannotOpen")
+          "SQLiteDatabase(path: \(path), file: .madeIfMissing) of a file this process may only read threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
+        )
         return
       }
       #expect(
         failure.message == "this process may read the file but not write it: make the file writable"
       )
-      #expect(openPaths().filter { $0.hasPrefix(path) } == [])
+      #expect(try openPaths().filter { $0.hasPrefix(path) } == [])
     }
   }
 
@@ -229,7 +254,7 @@ extension FileTests {
       }
       guard case .cannotOpen(path, let failure) = refused else {
         Issue.record(
-          "opening a file that is no database threw \(String(describing: refused)), want .cannotOpen with its path"
+          "SQLiteDatabase(path: \(path), file: .madeIfMissing) of a file that holds 300 exclamation marks threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen with that path"
         )
         return
       }
@@ -255,7 +280,9 @@ extension FileTests {
         _ = try await rowCountOfT(in: damaged)
       }
       guard case .failed(let failure) = refused else {
-        Issue.record("reading a damaged page threw \(String(describing: refused)), want .failed")
+        Issue.record(
+          "SELECT count(*) of t, whose page in the file was overwritten with 0xEE, threw \(refused.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
+        )
         return
       }
       #expect(failure.isCorrupt, "the code is \(failure.code)")
@@ -272,9 +299,13 @@ extension FileTests {
         let db = try await freshDatabase(folder)
         try await db.write { tx in try tx.execute("INSERT INTO \"t\" (\"x\") VALUES (\(1))") }
         for _ in 0..<8 { #expect(try await rowCountOfT(in: db) == 1) }
-        #expect(openPaths().contains { $0.contains(folder.lastPathComponent) })
+        #expect(try openPaths().contains { $0.contains(folder.lastPathComponent) })
       }
-      try await until { !openPaths().contains { $0.contains(folder.lastPathComponent) } }
+      try await until(
+        { try !openPaths().contains { $0.contains(folder.lastPathComponent) } },
+        awaiting:
+          "openPaths() to list no file in the folder \(folder.lastPathComponent), whose SQLiteDatabase was let go without close()"
+      )
     }
   }
 }
@@ -288,7 +319,7 @@ extension FileTests {
       #expect(
         try FileManager.default.contentsOfDirectory(atPath: folder.path).contains("test.db-wal"))
       await db.close()
-      #expect(openPaths().filter { $0.contains(folder.lastPathComponent) } == [])
+      #expect(try openPaths().filter { $0.contains(folder.lastPathComponent) } == [])
       #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["test.db"])
       await db.close()
       #expect(
@@ -305,7 +336,9 @@ extension FileTests {
         _ = try SQLiteDatabase(path: ":memory:", file: .madeIfMissing)
       }
       guard case .cannotOpen(_, let check) = noFile else {
-        Issue.record("opening :memory: threw \(String(describing: noFile)), want cannotOpen")
+        Issue.record(
+          "SQLiteDatabase(path: \":memory:\", file: .madeIfMissing) threw \(noFile.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen"
+        )
         return
       }
       #expect(check.step == .openCheck)
@@ -315,7 +348,8 @@ extension FileTests {
       }
       guard case .cannotOpen(_, let sqlites) = noFolder else {
         Issue.record(
-          "opening a file in no folder threw \(String(describing: noFolder)), want cannotOpen")
+          "SQLiteDatabase(path: \(missing), file: .madeIfMissing), whose folder is not there, threw \(noFolder.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.cannotOpen"
+        )
         return
       }
       #expect(sqlites.step == .open)
@@ -325,7 +359,9 @@ extension FileTests {
         _ = try await db.read { tx in try tx.rows(sql) }
       }
       guard case .failed(let own) = wrong else {
-        Issue.record("a SELECT from no table threw \(String(describing: wrong)), want failed")
+        Issue.record(
+          "tx.rows(\(sql.text)), a table the schema lacks, threw \(wrong.map { "\($0)" } ?? "no SQLiteError"), want SQLiteError.failed"
+        )
         return
       }
       #expect(own.step == .statement)
@@ -439,12 +475,12 @@ extension TransactionTests {
       let two = DispatchSemaphore(value: 0)
       async let a = db.read { _ in
         one.signal()
-        try waitFor(two)
+        try waitFor(two, awaiting: "the second db.read, b, to signal from inside its body")
         return true
       }
       async let b = db.read { _ in
         two.signal()
-        try waitFor(one)
+        try waitFor(one, awaiting: "the first db.read, a, to signal from inside its body")
         return true
       }
       #expect(try await [a, b] == [true, true], "whether each read saw the other inside its body")

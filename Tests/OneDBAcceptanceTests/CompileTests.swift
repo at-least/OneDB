@@ -10,7 +10,9 @@ import Testing
   }
 #endif
 
-/// The bundle is a start too: on macOS the runner is the xctest host, in the toolchain.
+/// The folder the build puts its products in: the first that holds OneDB.swiftmodule of the test runner's path, the test
+/// bundle's path and the two folders above each. The bundle is a start too: on macOS the runner is the xctest host, in
+/// the toolchain.
 func productsFolder() throws -> URL {
   let fileManager = FileManager.default
   let starts = [Bundle.main.executableURL, Bundle(for: Anchor.self).bundleURL].compactMap { $0 }
@@ -23,11 +25,10 @@ func productsFolder() throws -> URL {
       folder.deleteLastPathComponent()
     }
   }
-  throw CocoaError(
-    .fileNoSuchFile,
-    userInfo: [
-      NSFilePathErrorKey: "OneDB.swiftmodule at or above the test runner or the test bundle"
-    ])
+  throw TestSupportFailure(
+    "productsFolder() found no OneDB.swiftmodule at \(starts.map(\.path)) or in the two folders above each, wanted it beside the built tests: "
+      + "run swift build --build-tests; where it is built, correct the folders productsFolder() in CompileTests.swift looks in"
+  )
 }
 
 private final class Anchor {}
@@ -257,10 +258,13 @@ private final class Anchor {}
       let plant = try #require(Self.plants.first { $0.name == name })
       try await withScratch { folder in
         let planted = try compile(plant.body, in: folder)
-        #expect(planted.exit != 0, "\(name) built")
+        #expect(
+          planted.exit != 0,
+          "swiftc built the plant \"\(name)\", want it refused with: \(plant.refusal)")
         #expect(
           planted.diagnostics.contains(plant.refusal),
-          "refused for another reason: \(planted.diagnostics)")
+          "swiftc's words for the plant \"\(name)\" do not hold what is wanted, \(plant.refusal): \(planted.diagnostics)"
+        )
       }
     }
   }
