@@ -355,4 +355,20 @@ private let checkTheStatement =
         "a part given as a String says: \(words)")
     }
   }
+
+  @Test func anOpenThatADirectoryAtItsWALPathStopsIsToldToLookThere() async throws {
+    try await withScratch { folder in
+      let path = folder.appending(path: "test.db").path
+      try FileManager.default.createDirectory(
+        atPath: path + "-wal", withIntermediateDirectories: false)
+      let refused = #expect(throws: SQLiteError.self) {
+        _ = try SQLiteDatabase(path: path, file: .mustBeNew)
+      }
+      let said = refused?.description ?? "nothing"
+      #expect(
+        said.hasSuffix(
+          "; look at the disk the file is on, and at what stands at its path with -wal and with -shm after it: SQLite makes a file at each, so no directory may be there, and this process must be allowed to read and write them"
+        ), "it says: \(said)")
+    }
+  }
 }

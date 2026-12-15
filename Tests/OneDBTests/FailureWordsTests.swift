@@ -35,4 +35,12 @@ import Testing
         == "SQLite failed (1): M, in vacuum(); SQLite's words above are all that is known: check the file and what else has it open against them"
     )
   }
+
+  @Test func aDamagedFileIsToldAsDamagedOnOpeningToo() {
+    let failure = SQLiteFailure(code: 11, extendedCode: 11, message: "M", sql: "", step: .open)
+    #expect(
+      SQLiteError.cannotOpen(path: "P", failure).description
+        == "SQLite cannot open `P` (11): M; the file is damaged: restore it from a copy, or take out what can be read with .recover of the sqlite3 program"
+    )
+  }
 }

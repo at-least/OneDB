@@ -210,7 +210,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
       } else if failure.code == SQLITE_BUSY {
         "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); another connection holds its lock for longer than the wait of \(SQLiteDatabase.busyTimeoutSeconds) seconds: end the program that has the file open, or open again"
       } else {
-        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
+        "SQLite cannot open \(quoted(path)) (\(failure.extendedCode)): \(failure.message); \(failure.adviceOnOpening)"
       }
     }
   }
@@ -286,6 +286,19 @@ extension SQLiteFailure {
     case SQLITE_IOERR where step != .vacuumCheckpoint:
       "look at the disk the file is on, and whether something moved or deleted the file or its -wal while it was open"
     default: nil
+    }
+  }
+
+  fileprivate var adviceOnOpening: String {
+    if [SQLITE_NOMEM, SQLITE_FULL, SQLITE_CORRUPT].contains(code), let way = wayOutsideTheStatement
+    {
+      return way
+    }
+    return switch code {
+    case SQLITE_IOERR:
+      "look at the disk the file is on, and at what stands at its path with -wal and with -shm after it: SQLite makes a file at each, so no directory may be there, and this process must be allowed to read and write them"
+    default:
+      "its folder must exist, this process must be allowed to read and write there, and a file already there must be a SQLite database"
     }
   }
 
