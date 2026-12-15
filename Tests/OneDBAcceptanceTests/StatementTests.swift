@@ -496,6 +496,8 @@ import Testing
     }
   }
 
+  /// busy_timeout is 0, as each connection waits for another's lock with a handler of its own, whose wait OrderTests
+  /// shows.
   @Test func eachConnectionIsConfiguredAsStated() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
@@ -514,12 +516,12 @@ import Testing
       #expect(
         reader == [
           "foreign_keys": 1, "synchronous": 2, "recursive_triggers": 0, "query_only": 1,
-          "busy_timeout": 10_000,
+          "busy_timeout": 0,
         ])
       #expect(
         writer == [
           "foreign_keys": 1, "synchronous": 2, "recursive_triggers": 0, "query_only": 0,
-          "busy_timeout": 10_000,
+          "busy_timeout": 0,
         ])
       #expect(
         try await db.write { tx in try tx.row("PRAGMA journal_mode")?["journal_mode"] } == "wal")

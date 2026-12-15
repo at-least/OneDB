@@ -143,7 +143,7 @@ extension TransactionTests {
 extension StatementTests {
   @Test(arguments: [
     "PRAGMA query_only = ON", "PRAGMA foreign_keys = OFF", "PRAGMA journal_mode = DELETE",
-    "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA busy_timeout = 0", "PRAGMA wal_checkpoint(TRUNCATE)",
+    "PRAGMA locking_mode = EXCLUSIVE", "PRAGMA busy_timeout = 5", "PRAGMA wal_checkpoint(TRUNCATE)",
     "PRAGMA temp.user_version = 4", "PRAGMA defer_foreign_keys = ON",
     "ATTACH DATABASE 'other.db' AS \"other\"",
     "CREATE TEMP TABLE \"mine\" (\"x\" INTEGER)", "CREATE TABLE temp.\"mine\" (\"x\" INTEGER)",
@@ -179,7 +179,7 @@ extension StatementTests {
       }
       // reading sqlite_temp_schema is what lists "temp"
       #expect(
-        after == "1 normal 10000 wal 0 [\"main\", \"temp\"] 0 0 0",
+        after == "1 normal 0 wal 0 [\"main\", \"temp\"] 0 0 0",
         "after the refused \(setting) the writer's connection has \(after): in order foreign_keys, locking_mode, busy_timeout, journal_mode, query_only, the attached databases, the count of temporary objects, temp.user_version and defer_foreign_keys, where -1 or an empty text is a PRAGMA that gave no value"
       )
     }

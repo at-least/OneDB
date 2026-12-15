@@ -123,6 +123,60 @@ private let authorize:
     return SQLITE_OK
   }
 
+/// The wait for another connection's lock, each pause timed by a clock. SQLite's own busy timeout adds up the pauses it
+/// asked for, and where the system stretches a process's timers (a launchd job, an app in the background) each pause
+/// lasts two or three times its length: a wait of 10 seconds lasted more than 20, while its error said 10. Only the
+/// pauses count, as in SQLite's own: not the work between two locks one call waits for, nor a time the device slept.
+final class BusyWait {
+  let timeout: Duration
+  private var paused = Duration.zero
+
+  init(timeout: Duration) { self.timeout = timeout }
+
+  /// SQLite's own pauses, in milliseconds, the last one again until the end: short at first, as most locks end soon.
+  static let pauseMilliseconds: [Int64] = [1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100]
+
+  /// The pause before the try after `tries` failed ones, having paused `paused` since the first; nil once that is the
+  /// timeout. SQLite gives no negative `tries`: it calls no handler after one gave up.
+  static func nextPause(afterTries tries: Int32, paused: Duration, timeout: Duration) -> Duration? {
+    let left = timeout - paused
+    guard left > .zero else { return nil }
+    let step = pauseMilliseconds[min(Int(tries), pauseMilliseconds.count - 1)]
+    return min(.milliseconds(step), left)
+  }
+
+  /// Pauses through `pausing` before the next try and says whether there is one. What counts is how long `pausing` took
+  /// on the suspending clock, which stops while the device sleeps, as the connection that holds the lock does. SQLite
+  /// counts the tries from 0 at each call that waits, where the time paused starts from nothing again; a call that
+  /// waits for a second lock goes on counting.
+  func pausesBeforeNextTry(afterTries tries: Int32, pausing: (Duration) -> Void) -> Bool {
+    if tries == 0 { paused = .zero }
+    guard let pause = Self.nextPause(afterTries: tries, paused: paused, timeout: timeout) else {
+      return false
+    }
+    let clock = SuspendingClock()
+    let began = clock.now
+    pausing(pause)
+    paused += clock.now - began
+    return true
+  }
+}
+
+private let waitForTheLock: @convention(c) (UnsafeMutableRawPointer?, Int32) -> Int32 = {
+  box, tries in
+  guard let box = unsafe box else { return 0 }
+  // the connection holds its BusyWait, and SQLite calls this only inside the connection's own calls
+  let wait = unsafe Unmanaged<BusyWait>.fromOpaque(box).takeUnretainedValue()
+  let tryAgain = wait.pausesBeforeNextTry(afterTries: tries) { pause in
+    let parts = pause.components
+    // rounded up: a part of a millisecond left would pause none and try again at once
+    let milliseconds =
+      parts.seconds * 1000 + (parts.attoseconds + 999_999_999_999_999) / 1_000_000_000_000_000
+    _ = sqlite3_sleep(Int32(clamping: milliseconds))
+  }
+  return tryAgain ? 1 : 0
+}
+
 /// The one call SQLite takes from another thread than the connection's. `@safe`: `ReadLimit` holds one only from `begin`
 /// to `finish`, which `Connection.limited` alone calls, the connection open, and calls it under its lock.
 @safe private struct Interrupter: Sendable {
@@ -169,6 +223,7 @@ final class ReadLimit: Sendable {
 @safe final class Connection {
   private let handle: OpaquePointer
   private let authorizer = Authorizer()
+  private let busyWait: BusyWait
 
   static let keptLimit = 128
   private var kept: [String: (parsed: Parsed, lastUse: UInt64)] = [:]
@@ -250,6 +305,7 @@ final class ReadLimit: Sendable {
   private init(path: String, writer: Bool, file: SQLiteFile, busyTimeout: Duration)
     throws(SQLiteError)
   {
+    busyWait = BusyWait(timeout: busyTimeout)
     var opened: OpaquePointer?
     let flags =
       SQLITE_OPEN_READWRITE | (file == .madeIfMissing ? SQLITE_OPEN_CREATE : 0)
@@ -270,9 +326,9 @@ final class ReadLimit: Sendable {
     unsafe handle = unsafe opened
     let box = unsafe Unmanaged.passUnretained(authorizer).toOpaque()
     unsafe sqlite3_set_authorizer(handle, authorize, box)
-    let timeout = busyTimeout.components
-    unsafe sqlite3_busy_timeout(
-      handle, Int32(clamping: timeout.seconds * 1000 + timeout.attoseconds / 1_000_000_000_000_000))
+    // PRAGMA busy_timeout reads 0 with a handler of the connection's own
+    unsafe sqlite3_busy_handler(
+      handle, waitForTheLock, unsafe Unmanaged.passUnretained(busyWait).toOpaque())
     do throws(SQLiteError) {
       if writer {
         try refuseNonDatabase(at: path, file: file)
