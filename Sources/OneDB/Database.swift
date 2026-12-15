@@ -26,16 +26,17 @@ public final class SQLiteDatabase: Sendable {
   init(path: String, file: SQLiteFile, readers readerCount: Int, busyTimeout: Duration)
     throws(SQLiteError)
   {
-    let writerConnection = try Connection(writing: path, file: file, busyTimeout: busyTimeout)
-    var readerConnections: [Connection] = []
+    let writerConnection = Handover(
+      try Connection(writing: path, file: file, busyTimeout: busyTimeout))
+    var readerConnections: [Handover<Connection>] = []
     do throws(SQLiteError) {
       for _ in 0..<readerCount {
         readerConnections.append(
-          try Connection(reading: path, busyTimeout: busyTimeout))
+          Handover(try Connection(reading: path, busyTimeout: busyTimeout)))
       }
     } catch {
-      for connection in readerConnections { connection.close() }
-      writerConnection.close()
+      for connection in readerConnections { connection.take()?.close() }
+      writerConnection.take()?.close()
       throw error
     }
     writer = Lane([writerConnection], name: "sqlite writer")
@@ -193,7 +194,7 @@ public final class SQLiteDatabase: Sendable {
   }
 }
 
-public class SQLiteReadTx {
+public class SQLiteReadTx: ~Sendable {
   private var connection: Connection?
   private let isReadOnly: Bool
 
@@ -328,7 +329,7 @@ public class SQLiteReadTx {
   public func prepare(_ sql: String) throws(SQLiteError) -> [String] { fatalError("unavailable") }
 }
 
-public final class SQLiteWriteTx: SQLiteReadTx {
+public final class SQLiteWriteTx: SQLiteReadTx, ~Sendable {
   /// The commit refuses it too: a body that caught `execute`'s refusal keeps nothing outside the file.
   fileprivate var madeTemporary: String?
 

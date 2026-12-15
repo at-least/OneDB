@@ -4,6 +4,22 @@ import Dispatch
 import Foundation
 import Synchronization
 
+/// One value given from the thread that made it to the one that takes it, which alone has it then: the first `take`
+/// gives it, a later one nil.
+final class Handover<Value>: Sendable {
+  private let held: Mutex<Value?>
+
+  init(_ value: sending Value) { held = Mutex(value) }
+
+  func take() -> sending Value? {
+    held.withLock { value in
+      let taken = value
+      value = nil
+      return taken
+    }
+  }
+}
+
 final class Lane: Sendable {
   private struct State {
     var jobs: [@Sendable (Connection) -> Void] = []
@@ -17,11 +33,16 @@ final class Lane: Sendable {
   private let ready = DispatchSemaphore(value: 0)
   let threadCount: Int
 
-  init(_ connections: [Connection], name: String) {
+  init(_ connections: [Handover<Connection>], name: String) {
     threadCount = connections.count
     queue = Mutex(State(openConnections: connections.count))
     for (i, connection) in connections.enumerated() {
-      let thread = Thread { [self] in serve(connection) }
+      let thread = Thread { [self] in
+        guard let connection = connection.take() else {
+          preconditionFailure("a connection is handed to one thread alone, once")
+        }
+        serve(connection)
+      }
       thread.name = "\(name) \(i)"
       // SQLite recurses on deep expressions and triggers: a main thread's stack, not a secondary one's 512 KiB
       thread.stackSize = 8 << 20
@@ -57,7 +78,7 @@ final class Lane: Sendable {
   }
 
   func perform<T: Sendable>(
-    within limit: ReadLimit? = nil, _ work: (Connection) throws -> T
+    within limit: ReadLimit? = nil, _ work: @Sendable (Connection) throws -> T
   ) async throws -> T {
     // the job holds `work` only until it runs or is refused, both before the caller resumes: it never escapes
     try await withoutActuallyEscaping(work) { work in
@@ -123,8 +144,8 @@ final class Lane: Sendable {
 }
 
 /// The work is dropped before the caller resumes, as `perform`'s `withoutActuallyEscaping` requires.
-private final class Job<T: Sendable>: @unchecked Sendable {
-  typealias Work = (Connection) throws -> T
+private final class Job<T: Sendable>: Sendable {
+  typealias Work = @Sendable (Connection) throws -> T
 
   private enum State {
     case made(Work)
@@ -134,14 +155,13 @@ private final class Job<T: Sendable>: @unchecked Sendable {
     case finished
   }
 
-  private let lock = NSLock()
-  private var state: State
+  private let state: Mutex<State>
 
-  init(_ work: @escaping Work) { state = .made(work) }
+  init(_ work: @escaping Work) { state = Mutex(.made(work)) }
 
   /// False when the job was refused before: the caller has then been resumed with that error.
   func arm(_ continuation: CheckedContinuation<T, any Error>) -> Bool {
-    let refusal: (any Error)? = lock.withLock {
+    let refusal: (any Error)? = state.withLock { state in
       switch state {
       case .made(let work):
         state = .queued(work, continuation)
@@ -157,7 +177,7 @@ private final class Job<T: Sendable>: @unchecked Sendable {
   }
 
   func refuse(_ error: any Error) {
-    let waiting: CheckedContinuation<T, any Error>? = lock.withLock {
+    let waiting: CheckedContinuation<T, any Error>? = state.withLock { state in
       switch state {
       case .made:
         state = .refusedEarly(error)
@@ -173,7 +193,7 @@ private final class Job<T: Sendable>: @unchecked Sendable {
 
   func run(on connection: Connection) {
     var work: Work?
-    let continuation: CheckedContinuation<T, any Error>? = lock.withLock {
+    let continuation: CheckedContinuation<T, any Error>? = state.withLock { state in
       guard case .queued(let queuedWork, let continuation) = state else { return nil }
       work = queuedWork
       state = .running
@@ -185,7 +205,7 @@ private final class Job<T: Sendable>: @unchecked Sendable {
       return try work(connection)
     }
     work = nil
-    lock.withLock { state = .finished }
+    state.withLock { $0 = .finished }
     continuation.resume(with: result)
   }
 }

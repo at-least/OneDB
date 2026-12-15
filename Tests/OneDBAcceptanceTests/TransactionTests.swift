@@ -293,10 +293,15 @@ import Testing
   @Test func aTransactionValueUsedAfterItsBodyIsRefused() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      nonisolated(unsafe) var kept: SQLiteWriteTx?
-      try await db.write { tx in unsafe kept = tx }
+      // by its address: the compiler refuses a plain captured variable, the gate a nonisolated(unsafe) one
+      let address = try await db.write { tx in
+        unsafe UInt(bitPattern: Unmanaged.passRetained(tx).toOpaque())
+      }
+      let kept = try unsafe Unmanaged<SQLiteWriteTx>.fromOpaque(
+        #require(UnsafeRawPointer(bitPattern: address))
+      ).takeRetainedValue()
       #expect(throws: SQLiteError.transactionEnded) {
-        try unsafe kept?.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
+        try kept.execute("INSERT INTO \"t\" (\"x\") VALUES (1)")
       }
       #expect(try await rowCountOfT(in: db) == 0)
     }

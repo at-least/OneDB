@@ -123,10 +123,18 @@ private let authorize:
     return SQLITE_OK
   }
 
+/// The one call SQLite takes from another thread than the connection's. `@safe`: `ReadLimit` holds one only from `begin`
+/// to `finish`, which `Connection.limited` alone calls, the connection open, and calls it under its lock.
+@safe private struct Interrupter: Sendable {
+  private nonisolated(unsafe) let handle: OpaquePointer
+  fileprivate init(_ handle: OpaquePointer) { unsafe self.handle = unsafe handle }
+  func interrupt() { unsafe sqlite3_interrupt(handle) }
+}
+
 final class ReadLimit: Sendable {
   let duration: Duration
   private let end: ContinuousClock.Instant
-  private let running = Mutex<Connection?>(nil)
+  private let running = Mutex<Interrupter?>(nil)
 
   init(_ duration: Duration) {
     self.duration = duration
@@ -139,9 +147,11 @@ final class ReadLimit: Sendable {
 
   func waitUntilPassed() async throws { try await Task.sleep(until: end, clock: .continuous) }
 
-  func begin(on connection: Connection) { running.withLock { $0 = connection } }
+  fileprivate func begin(on connection: Connection) {
+    running.withLock { $0 = connection.interrupter }
+  }
   /// Once it returns, no `interrupt` reaches the connection.
-  func finish() { running.withLock { $0 = nil } }
+  fileprivate func finish() { running.withLock { $0 = nil } }
   func interrupt() { running.withLock { $0?.interrupt() } }
 
   /// Again and again: SQLite forgets an interrupt that came just before a statement started.
@@ -153,10 +163,10 @@ final class ReadLimit: Sendable {
   }
 }
 
-/// `@unchecked Sendable`: used by one thread at a time, the opener's until its lane's thread starts, but for `interrupt`.
+/// Used by one thread at a time, the opener's until its lane's thread takes it, but for its `interrupter`.
 /// `@safe`: `handle` is open from `init` to `close()`, the last call; a kept statement is dropped from its dictionary
 /// where it is finalized; a text SQLite lends (an error's, a column's) is copied before the next call.
-@safe final class Connection: @unchecked Sendable {
+@safe final class Connection {
   private let handle: OpaquePointer
   private let authorizer = Authorizer()
 
@@ -300,9 +310,9 @@ final class ReadLimit: Sendable {
     unsafe sqlite3_close_v2(handle)
   }
 
-  /// Stopped by sqlite3_interrupt, not by a progress handler, which SQLite never asks during the one step of a
-  /// `SELECT count(*)`. Called from any thread, under `ReadLimit`'s lock.
-  fileprivate func interrupt() { unsafe sqlite3_interrupt(handle) }
+  /// What stops a read past its limit: sqlite3_interrupt, not a progress handler, which SQLite never asks during the one
+  /// step of a `SELECT count(*)`.
+  fileprivate var interrupter: Interrupter { unsafe Interrupter(handle) }
 
   /// `body` holds none of the package's own statements: a ROLLBACK stopped halfway would leave its transaction open.
   func limited<T>(to limit: ReadLimit, _ body: () throws -> T) throws -> T {

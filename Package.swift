@@ -48,7 +48,9 @@ let package = Package(
       cSettings: sqlite + [.define("SQLITE_NOHAVE_SYSTEM", .when(platforms: [.iOS]))],
       // C's math library: a Swift program is linked with it, a C one only where asked
       linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux]))]),
-    .target(name: "OneDB", dependencies: ["CSQLite"], swiftSettings: strict),
+    .target(
+      name: "OneDB", dependencies: ["CSQLite"],
+      swiftSettings: strict + [.treatWarning("ExplicitSendable", as: .error)]),
     .executableTarget(
       name: "OneDBCrashChild", dependencies: ["OneDB"], swiftSettings: strict),
     .target(
