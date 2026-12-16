@@ -1,0 +1,15 @@
+# The whole gate on GitHub's own machines, by OneGate's workflow, at each push to main.
+name: gate
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  gate:
+    uses: at-least/OneGate/.github/workflows/gate-on-github.yml@v0.27.0
+    with:
+      systems: '["Linux", "macOS"]'
+      brew: coreutils
+      node: "26"
+      minutes: 30

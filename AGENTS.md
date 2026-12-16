@@ -1,8 +1,9 @@
 # OneDB
 
 - The gate is `gate test`, OneGate's command, on the package Gate/: before each stage's commit it runs every check and
-  the test steps whose `reads` hold a change; `gate test --all` runs every step and records the tree's pass, before main
-  moves to a stack of commits and before a tag. It needs the network. Built and gated on lab (x86_64).
+  the test steps whose `reads` hold a change. `gate test --all`, every step on Linux and macOS, runs on GitHub's machines
+  at each push to main (.github/workflows/gate.yml, OneGate's workflow) and notes the commit's pass; a tag waits for
+  `gate passed origin/main` to say so for both. It needs the network. Built and gated on lab (x86_64).
 - NOTICE's first section and Tests/OneDBTests/Pinned.swift are written by `scripts/update-sqlite.sh` alone; never edit
   them by hand: of NOTICE the gate reads only the SHA-256 lines, and a wrong Pinned.swift fails VersionTests with no word
   of the script.
@@ -17,5 +18,5 @@
 ## On macOS
 
 The mini's checkout is /Volumes/projects/OneDB: `ask-mini OneDB "<message>"` reaches its session. It runs
-the same gate, `gate test --all` (arm64), and builds for iOS:
+the same gate (arm64) and builds for iOS:
 `xcodebuild -scheme OneDB -destination 'generic/platform=iOS' build`.
