@@ -11,5 +11,4 @@ jobs:
     with:
       systems: '["Linux", "macOS"]'
       brew: coreutils
-      node: "26"
       minutes: 30
