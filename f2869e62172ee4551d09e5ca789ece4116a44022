@@ -1,0 +1,41 @@
+https://github.com/at-least/OneDB/actions/runs/49707302620
+-- Linux
+Linux, Swift 6.4.3: onedb
+it passed
+-- macOS
+onedb: upstream failed after 0s: scripts/upstream-check.sh: line 19: timeout: command not found
+-- its last lines
+Fetching https://github.com/newlix/OneGate.git
+Fetching https://github.com/swiftlang/swift-syntax.git
+[1/1218] Fetching onegate
+[1219/84036] Fetching onegate, swift-syntax
+Fetched https://github.com/swiftlang/swift-syntax.git (5.30s)
+Fetched https://github.com/newlix/OneGate.git (5.30s)
+Creating working copy for https://github.com/swiftlang/swift-syntax.git
+Creating working copy for https://github.com/newlix/OneGate.git
+Working copy of https://github.com/newlix/OneGate.git resolved at 0.25.0
+Working copy of https://github.com/swiftlang/swift-syntax.git resolved at 604.0.0
+Downloading package prebuilt https://download.swift.org/prebuilts/swift-syntax/604.0.0/swiftlang-6.4.2.1.9-macosx27.2-MacroSupport.zip
+Downloaded https://download.swift.org/prebuilts/swift-syntax/604.0.0/swiftlang-6.4.2.1.9-macosx27.2-MacroSupport.zip (0.91s)
+gate: the files meet the standard (18s)
+gate: its own tests passed (19s)
+onedb: names passed (0s)
+onedb: boundary passed (0s)
+onedb: manifest passed (0s)
+onedb: vendored passed (0s)
+onedb: waits passed (0s)
+onedb: build passed (89s)
+onedb: test passed (33s)
+onedb: 234 tests ran and passed
+onedb: upstream failed after 0s: scripts/upstream-check.sh: line 19: timeout: command not found
+SQLite: checked 3.43.0 (mirror commit unknown); newest release 3.55.0
+  could not find the tag version-3.43.0 in https://github.com/sqlite/sqlite: with an error of git's above, or after 120 s, it did not answer, so run this again later; otherwise it has no such tag, so give a release of SQLite's as x.y.z
+  did not ask OSV, which is asked by the commit of the tag not found
+  newer upstream: 3.55.0
+scripts/upstream-check.sh 3.43.0 ended with exit status 2, wanted exit status 1 with CVE-2023-7104 among what OSV knows affecting that commit: after exit status 2 a source did not answer, named above: run gate test again once it does; after any other end mend scripts/upstream-check.sh
+onedb: news passed (0s)
+onedb: upstream: scripts/upstream-check.sh: line 19: timeout: command not found
+onedb: upstream: SQLite: vendored 3.55.0 (mirror commit unknown); newest release 3.55.0
+onedb: upstream:   could not find the tag version-3.55.0 in https://github.com/sqlite/sqlite: with an error of git's above, or after 120 s, it did not answer, so run this again later; otherwise it has no such tag, so give a release of SQLite's as x.y.z
+onedb: upstream:   did not ask OSV, which is asked by the commit of the tag not found
+gate: failed at onedb/upstream
