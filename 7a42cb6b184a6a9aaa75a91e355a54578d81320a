@@ -1,0 +1,27 @@
+https://github.com/at-least/OneDB/actions/runs/49680452838
+-- Linux
+Fetching https://github.com/swiftlang/swift-syntax.git
+Fetching https://github.com/newlix/OneGate.git
+[1/1130] Fetching onegate
+[1131/83948] Fetching onegate, swift-syntax
+Fetched https://github.com/newlix/OneGate.git (4.49s)
+Fetched https://github.com/swiftlang/swift-syntax.git (4.51s)
+Creating working copy for https://github.com/newlix/OneGate.git
+Creating working copy for https://github.com/swiftlang/swift-syntax.git
+Working copy of https://github.com/newlix/OneGate.git resolved at 0.25.0
+Working copy of https://github.com/swiftlang/swift-syntax.git resolved at 604.0.0
+it came to no end of its own: it was ended after 1 minutes, or failed before its steps
+-- macOS
+Fetching https://github.com/swiftlang/swift-syntax.git
+Fetching https://github.com/newlix/OneGate.git
+[1/1130] Fetching onegate
+[1131/83948] Fetching onegate, swift-syntax
+Fetched https://github.com/newlix/OneGate.git (4.01s)
+Fetched https://github.com/swiftlang/swift-syntax.git (4.01s)
+Creating working copy for https://github.com/newlix/OneGate.git
+Creating working copy for https://github.com/swiftlang/swift-syntax.git
+Working copy of https://github.com/newlix/OneGate.git resolved at 0.25.0
+Working copy of https://github.com/swiftlang/swift-syntax.git resolved at 604.0.0
+Downloading package prebuilt https://download.swift.org/prebuilts/swift-syntax/604.0.0/swiftlang-6.4.2.1.9-macosx27.2-MacroSupport.zip
+Downloaded https://download.swift.org/prebuilts/swift-syntax/604.0.0/swiftlang-6.4.2.1.9-macosx27.2-MacroSupport.zip (0.10s)
+it came to no end of its own: it was ended after 1 minutes, or failed before its steps
