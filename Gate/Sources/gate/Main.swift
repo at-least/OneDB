@@ -1,6 +1,6 @@
 import Foundation
-import OneDBGate
 import OneGate
+import OneSQLiteGate
 
 /// What `gate` runs, from the repository's root.
 @main struct Gate {

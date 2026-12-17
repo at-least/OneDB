@@ -1,4 +1,4 @@
-# OneDB
+# OneSQLite
 
 Agents write this project entirely, and it is fully optimized for agent vibe coding and debugging. This README is
 the one file written for a human; every other file is written by an agent for agents.
@@ -10,9 +10,9 @@ It runs on macOS 15, iOS 26 and later, and on Linux.
 ## Use
 
 ```swift
-.package(url: "git@github.com:at-least/OneDB.git", exact: "0.14.0")   // product "OneDB"
+.package(url: "git@github.com:at-least/OneSQLite.git", exact: "0.15.0")   // product "OneSQLite"
 
-import OneDB
+import OneSQLite
 
 let db = try SQLiteDatabase(path: "/srv/db/app.db", file: .mustExist)
 
@@ -134,7 +134,7 @@ system's `sqlite3` may show another plan than the program gets, and a plan seen 
 again here. The package carries SQLite's own command-line program, built from the same files with the same options:
 
 ```
-swift run -c release --package-path .build/checkouts/OneDB sqlite3 -readonly app.db "EXPLAIN QUERY PLAN SELECT …"
+swift run -c release --package-path .build/checkouts/OneSQLite sqlite3 -readonly app.db "EXPLAIN QUERY PLAN SELECT …"
 ```
 
 The path is the one SwiftPM checks the package out to, so the program is of the release the caller is pinned to. It is

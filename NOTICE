@@ -1,4 +1,4 @@
-OneDB carries SQLite 3.55.0 (https://sqlite.org), released 2026-12-07, source id
+OneSQLite carries SQLite 3.55.0 (https://sqlite.org), released 2026-12-07, source id
 2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985.
 Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h and Sources/sqlite3/shell.c are the
 amalgamation's, untouched:
@@ -8,7 +8,7 @@ amalgamation's, untouched:
   sqlite3.c SHA-256 d16663a4682aed21b2e595c68d94758b94c1efba655636093cf18f12b4c1df5a
   sqlite3.h SHA-256 40f64c4288bb9ec835d5f8926bfcbb610e715af625d4041a4d82beaaa3945ed6
   shell.c SHA-256 ad3f9030c8064762aa0417a97c3f0851dd01c8f116a1d5d69e42b2c323dda6f9
-  taken 2026-12-13 by scripts/update-sqlite.sh
+  taken 2026-12-17 by scripts/update-sqlite.sh
 
 SQLite is in the public domain (https://sqlite.org/copyright.html): its authors disclaimed copyright, so anyone may
 copy, change, compile, sell or distribute it, as source or compiled, for any purpose, with no license, no attribution
@@ -21,5 +21,5 @@ that its user mean well:
 
 Where a lawyer still wants a license, sqlite.org sells a warranty of title; this package needs none.
 
-OneDB's own files (everything outside Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h and
+OneSQLite's own files (everything outside Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h and
 Sources/sqlite3/shell.c) are the owner's, and are dedicated to the public domain likewise.

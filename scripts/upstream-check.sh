@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Says whether sqlite.org offers a newer SQLite than the release x.y.z, and which vulnerabilities OSV (osv.dev) knows
-# for it; with no x.y.z, for the release vendored, which Tests/OneDBTests/Pinned.swift names. It changes no file.
+# for it; with no x.y.z, for the release vendored, which Tests/OneSQLiteTests/Pinned.swift names. It changes no file.
 #   scripts/upstream-check.sh [x.y.z]
 # OSV is asked by the commit of the tag version-<x.y.z> in SQLite's git mirror: SQLite's CVE records carry affected
 # commit ranges. Exit 2 when a source (sqlite.org, the mirror, OSV) gave no answer it could read, whatever the others
@@ -12,7 +12,7 @@ mirror=https://github.com/sqlite/sqlite
 
 subject=${1:+checked}
 subject=${subject:-vendored}
-version=${1:-$(sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' Tests/OneDBTests/Pinned.swift)}
+version=${1:-$(sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' Tests/OneSQLiteTests/Pinned.swift)}
 newest=$(curl -sS --fail -m 60 https://sqlite.org/download.html |
   sed -n 's/^PRODUCT,\([0-9.]*\),[0-9]*\/sqlite-amalgamation-[0-9]*\.zip,.*/\1/p' | head -n 1) || newest=
 mirror_seconds=120

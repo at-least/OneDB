@@ -1,6 +1,6 @@
 public import Dispatch
 public import Foundation
-public import OneDB
+public import OneSQLite
 import Synchronization
 
 public let packageRoot = URL(filePath: #filePath).deletingLastPathComponent()
@@ -31,7 +31,7 @@ public func rowCountOfT(in db: SQLiteDatabase, file: String = #fileID, line: Int
   guard let rows else {
     throw TestSupportFailure(
       "rowCountOfT(in:), called at \(file):\(line), got no number from SELECT count(*) AS \"n\" FROM \"t\", wanted the one row SQLite always gives for it: "
-        + "look at how OneDB's tx.row reads a row, in Sources/OneDB/Database.swift and Sources/OneDB/Row.swift"
+        + "look at how OneSQLite's tx.row reads a row, in Sources/OneSQLite/Database.swift and Sources/OneSQLite/Row.swift"
     )
   }
   return rows

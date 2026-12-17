@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Vendors SQLite's newest release, the one sqlite.org's download page lists: writes its sources, NOTICE's first section
-# and Tests/OneDBTests/Pinned.swift, once the zip is the one the page describes. Takes no argument.
+# and Tests/OneSQLiteTests/Pinned.swift, once the zip is the one the page describes. Takes no argument.
 # Needs curl, unzip and openssl 3.x (for sha3-256).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/OneDB-update.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/OneSQLite-update.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 echo "reading the newest release from https://sqlite.org/download.html"
@@ -61,7 +61,7 @@ grep -q '^SQLite is in the public domain' "$notice" || {
   exit 1
 }
 
-pinned=$root/Tests/OneDBTests/Pinned.swift
+pinned=$root/Tests/OneSQLiteTests/Pinned.swift
 had=$([[ ! -e $pinned ]] || sed -n 's/^let pinnedVersion = "\(.*\)"$/\1/p' "$pinned")
 c=$root/Sources/CSQLite
 cp "$from/sqlite3.c" "$c/sqlite3.c"
@@ -80,7 +80,7 @@ sha256_h=$(openssl dgst -sha256 -r "$c/include/sqlite3.h" | cut -d ' ' -f 1)
 sha256_shell=$(openssl dgst -sha256 -r "$root/Sources/sqlite3/shell.c" | cut -d ' ' -f 1)
 today=$(date -u +%Y-%m-%d)
 {
-  echo "OneDB carries SQLite $version (https://sqlite.org), released $released, source id"
+  echo "OneSQLite carries SQLite $version (https://sqlite.org), released $released, source id"
   echo "$source_id."
   echo "Sources/CSQLite/sqlite3.c, Sources/CSQLite/include/sqlite3.h and Sources/sqlite3/shell.c are the"
   echo "amalgamation's, untouched:"

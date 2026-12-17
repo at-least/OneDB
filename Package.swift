@@ -36,9 +36,9 @@ let sqlite: [CSetting] = [
 ]
 
 let package = Package(
-  name: "OneDB",
+  name: "OneSQLite",
   platforms: [.macOS("15.0"), .iOS("26.0")],
-  products: [.library(name: "OneDB", targets: ["OneDB"])],
+  products: [.library(name: "OneSQLite", targets: ["OneSQLite"])],
   targets: [
     .target(name: "CSQLite", cSettings: sqlite),
     // SQLite's own command-line program over the same SQLite: another build of it may choose another plan
@@ -49,19 +49,19 @@ let package = Package(
       // C's math library: a Swift program is linked with it, a C one only where asked
       linkerSettings: [.linkedLibrary("m", .when(platforms: [.linux]))]),
     .target(
-      name: "OneDB", dependencies: ["CSQLite"],
+      name: "OneSQLite", dependencies: ["CSQLite"],
       swiftSettings: strict + [.treatWarning("ExplicitSendable", as: .error)]),
     .executableTarget(
-      name: "OneDBCrashChild", dependencies: ["OneDB"], swiftSettings: strict),
+      name: "OneSQLiteCrashChild", dependencies: ["OneSQLite"], swiftSettings: strict),
     .target(
-      name: "TestSupport", dependencies: ["OneDB"], path: "Tests/TestSupport",
+      name: "TestSupport", dependencies: ["OneSQLite"], path: "Tests/TestSupport",
       resources: [.copy("Goldens")],
       swiftSettings: strict),
     .testTarget(
-      name: "OneDBAcceptanceTests", dependencies: ["OneDB", "TestSupport"],
+      name: "OneSQLiteAcceptanceTests", dependencies: ["OneSQLite", "TestSupport"],
       swiftSettings: strict),
     .testTarget(
-      name: "OneDBTests", dependencies: ["OneDB", "CSQLite", "TestSupport"],
+      name: "OneSQLiteTests", dependencies: ["OneSQLite", "CSQLite", "TestSupport"],
       swiftSettings: strict),
   ]
 )
