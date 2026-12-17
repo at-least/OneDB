@@ -1,2 +1,5 @@
 .build/
 .swiftpm/
+# StatementTests' aFileNameIsAPathNeverAURI makes its file in the working folder, by a relative name; a run that crashed
+# before its cleanup leaves it there
+file:OneSQLite-test-*
