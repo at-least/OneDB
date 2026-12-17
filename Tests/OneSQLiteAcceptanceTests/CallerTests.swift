@@ -11,12 +11,12 @@ private enum Caller {
   @Test func aTaskLocalHasItsDefaultInABodyAndItsValueWhereItWasReadBeforeTheCall() async throws {
     try await withScratch { folder in
       let db = try await freshDatabase(folder)
-      try await Caller.$name.withValue("muse") {
+      try await Caller.$name.withValue("importer") {
         let captured = Caller.name
         let written = try await db.write { _ in [Caller.name, captured] }
         let read = try await db.read { _ in [Caller.name, captured] }
-        #expect(written == ["nobody", "muse"], "in a write's body: \(written)")
-        #expect(read == ["nobody", "muse"], "in a read's body: \(read)")
+        #expect(written == ["nobody", "importer"], "in a write's body: \(written)")
+        #expect(read == ["nobody", "importer"], "in a read's body: \(read)")
       }
     }
   }
