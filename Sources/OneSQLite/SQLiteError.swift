@@ -148,7 +148,7 @@ public enum SQLiteError: Error, Hashable, Sendable, CustomStringConvertible, Loc
     case .notOneColumn(let sql, let columns):
       "\(quoted(sql)) returns \(columns.count) columns (\(columns.map(quoted).joined(separator: ", "))) to tx.value or tx.values, which read one: select the one column, or read the rows with tx.row or tx.rows"
     case .nothingInserted(let sql):
-      "\(quoted(sql)) inserted no row, so tx.insert has no id to return: where inserting none is expected (OR IGNORE, ON CONFLICT DO NOTHING, INSERT … SELECT), end the statement with RETURNING and read it with tx.row, which gives nil"
+      "\(quoted(sql)) inserted no row, so tx.insert has no id to return: where inserting none is expected (OR IGNORE, ON CONFLICT DO NOTHING, INSERT … SELECT), end the statement with a RETURNING of the row's id (RETURNING \"id\", or RETURNING rowid) and read it with tx.value as an Int64?, which gives nil where no row was inserted"
     case .notAnInsert(let sql):
       "tx.insert runs an INSERT or a REPLACE with no RETURNING of its own, which \(quoted(sql)) is not: run it with tx.execute, or with tx.row or tx.rows when it has a RETURNING"
     case .insertWithoutRowid(let sql, let table):

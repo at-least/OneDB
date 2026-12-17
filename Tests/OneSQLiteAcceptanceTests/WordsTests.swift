@@ -60,7 +60,7 @@ private let wordsOfEachRefusal: [(SQLiteError, String)] = [
   ),
   (
     .nothingInserted(sql: "S"),
-    "`S` inserted no row, so tx.insert has no id to return: where inserting none is expected (OR IGNORE, ON CONFLICT DO NOTHING, INSERT … SELECT), end the statement with RETURNING and read it with tx.row, which gives nil"
+    "`S` inserted no row, so tx.insert has no id to return: where inserting none is expected (OR IGNORE, ON CONFLICT DO NOTHING, INSERT … SELECT), end the statement with a RETURNING of the row's id (RETURNING \"id\", or RETURNING rowid) and read it with tx.value as an Int64?, which gives nil where no row was inserted"
   ),
   (
     .notAnInsert(sql: "S"),

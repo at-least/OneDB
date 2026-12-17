@@ -36,7 +36,15 @@ extension StatementTests {
         }
         #expect(
           none?.description.hasSuffix(
-            "end the statement with RETURNING and read it with tx.row, which gives nil") == true)
+            "read it with tx.value as an Int64?, which gives nil where no row was inserted") == true
+        )
+        // what the words say to write instead
+        let skipped: Int64? = try tx.value(
+          "INSERT OR IGNORE INTO \"named\" (\"name\") VALUES (\("a")) RETURNING rowid")
+        #expect(skipped == nil, "the conflict skipped the row, so the RETURNING gives none")
+        let made: Int64? = try tx.value(
+          "INSERT INTO \"named\" (\"name\") VALUES (\("d")) ON CONFLICT DO NOTHING RETURNING rowid")
+        #expect(made == 2, "the row inserted, the second of the table")
         let several = #expect(throws: SQLiteError.self) {
           try tx.insert("INSERT INTO \"named\" (\"name\") VALUES ('b'), ('c')")
         }
