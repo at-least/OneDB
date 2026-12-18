@@ -1,0 +1,12 @@
+# OneSQLite's Homebrew formulae: those its macOS gate needs beyond Xcode and what macOS carries. Every word not
+# after a # is a formula. Sections are headed by a line that is only `# build` or `# run`:
+#   build   what `gate test` runs on macOS; the Mac that runs the macOS gate installs them
+#   run     what a release loads or reads at run time
+
+# build
+# coreutils: its timeout, which macOS lacks, bounds scripts/upstream-check.sh's ask of SQLite's git mirror; the gate's
+# steps upstream and news run the script (Gate/Sources/OneSQLiteGate/Repository.swift)
+coreutils
+
+# run
+# none: SQLite is built into the package
